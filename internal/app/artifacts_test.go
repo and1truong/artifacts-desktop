@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 
@@ -435,5 +436,102 @@ func TestReviseByHand(t *testing.T) {
 	}
 	if _, err := service.Revise(ctx, a.ID, paths); !errors.Is(err, library.ErrInTrash) {
 		t.Errorf("in Trash: %v", err)
+	}
+}
+
+// bigPage is the size of an upload whose copy lasts long enough to be caught.
+const bigPage = 64 << 20
+
+// midCopy runs write, and then once part of a copy of bigPage bytes is in the
+// staging folder of d.
+func midCopy(t *testing.T, d *Deps, then, write func()) {
+	t.Helper()
+	// The data directory of a library is the parent of its items.
+	staged := filepath.Join(filepath.Dir(d.Library.ItemsDir()), "staging", "*", "content", "*")
+	stop, seen := make(chan struct{}), make(chan bool)
+	go func() {
+		for {
+			found, _ := filepath.Glob(staged)
+			for _, path := range found {
+				if info, err := os.Stat(path); err == nil && info.Size() > 0 && info.Size() < bigPage {
+					then()
+					seen <- true
+					return
+				}
+			}
+			select {
+			case <-stop:
+				seen <- false
+				return
+			case <-time.After(50 * time.Microsecond):
+			}
+		}
+	}()
+	write()
+	close(stop)
+	if !<-seen {
+		t.Fatal("the copy was over before it was seen")
+	}
+}
+
+// A write the app has accepted outlives its page: a quit closes the windows,
+// which ends their contexts, before the library waits for the writes.
+func TestAcceptedWritesOutliveTheirPage(t *testing.T) {
+	holder, d := testDeps(t)
+	ws, _ := fakeWindows()
+	service := NewArtifacts(holder, ws)
+	big := upload(t, "page.html", strings.Repeat("a", bigPage))
+	service.grants.Add(big)
+
+	// write makes a version while the page goes away.
+	write := func(name string, call func(context.Context) error) {
+		t.Helper()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		midCopy(t, d, cancel, func() {
+			if err := call(ctx); err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+		})
+	}
+	var id string
+	write("Create", func(ctx context.Context) error {
+		got, err := service.Create(ctx, artifacts.ArtifactCreate{Paths: big, Title: "Big"}, 0)
+		id = got.Artifact.ID
+		return err
+	})
+	write("Revise", func(ctx context.Context) error {
+		_, err := service.Revise(ctx, id, big)
+		return err
+	})
+	write("RestoreVersion", func(ctx context.Context) error {
+		_, err := service.RestoreVersion(ctx, id, 1, "")
+		return err
+	})
+}
+
+// The Cancel button of the create form is the one thing that ends an upload.
+func TestCancelCreate(t *testing.T) {
+	ctx := context.Background()
+	holder, d := testDeps(t)
+	ws, _ := fakeWindows()
+	service := NewArtifacts(holder, ws)
+	big := upload(t, "page.html", strings.Repeat("a", bigPage))
+	service.grants.Add(big)
+	// With nothing under way there is nothing to give up.
+	service.CancelCreate(ctx)
+
+	req := artifacts.ArtifactCreate{Paths: big, Title: "Big"}
+	midCopy(t, d, func() { service.CancelCreate(ctx) }, func() {
+		if _, err := service.Create(ctx, req, 0); !errors.Is(err, context.Canceled) {
+			t.Errorf("cancelled: %v", err)
+		}
+	})
+	if list, err := d.Library.List(ctx); err != nil || len(list) != 0 {
+		t.Errorf("%+v, %v", list, err)
+	}
+	// The next upload is not the one given up.
+	if _, err := service.Create(ctx, req, 0); err != nil {
+		t.Error(err)
 	}
 }

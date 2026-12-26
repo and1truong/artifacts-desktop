@@ -311,9 +311,14 @@ export const AppInfo = {
  */
 export const Artifacts = {
   /**
+   * CancelCreate gives up the Create under way of the calling page, if there is
+   * one. An artifact it has published by then stays.
+   */
+  cancelCreate: bind<[], void>("Artifacts.CancelCreate", () => []),
+  /**
    * Create makes an artifact of a file, folder or zip, by the user, in the folder
    * of the library, 0 for none, and returns it. Its path must be one Inspect would
-   * take.
+   * take. Only CancelCreate gives it up: not the page going away.
    */
   create: bind<[ArtifactCreate, number], ArtifactCreated>("Artifacts.Create", (req: ArtifactCreate, folder: number) => [req, folder]),
   /** Delete removes an artifact in Trash and its files for good. */

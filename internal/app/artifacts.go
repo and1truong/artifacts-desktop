@@ -9,6 +9,7 @@ import (
 	"log"
 	"path/filepath"
 	"slices"
+	"sync"
 	"sync/atomic"
 
 	"github.com/egoist/mygo"
@@ -142,6 +143,9 @@ type Artifacts struct {
 	// grants are the paths that may be imported: those of PickFiles and of
 	// drops on the app's windows.
 	grants *appcore.PathGrants
+	// creating is what ends the Create under way of a page: a
+	// *context.CancelFunc by its *mygo.Page.
+	creating sync.Map
 }
 
 // NewArtifacts returns the service.
@@ -353,7 +357,8 @@ func (a *Artifacts) RestoreVersion(ctx context.Context, id string, n int, note s
 	if err != nil {
 		return library.Artifact{}, err
 	}
-	return d.Library.RestoreVersion(ctx, id, n, note)
+	// An accepted write outlives its page, as in Create.
+	return d.Library.RestoreVersion(context.WithoutCancel(ctx), id, n, note)
 }
 
 // Update changes the title, description or tags of an artifact and returns it.
@@ -468,9 +473,16 @@ type ArtifactCreated struct {
 
 // Create makes an artifact of a file, folder or zip, by the user, in the folder
 // of the library, 0 for none, and returns it. Its path must be one Inspect would
-// take.
+// take. Only CancelCreate gives it up: not the page going away.
 func (a *Artifacts) Create(ctx context.Context, req artifacts.ArtifactCreate, folder int64) (ArtifactCreated, error) {
 	var none ArtifactCreated
+	// An accepted write outlives its page: a quit closes the windows, which
+	// ends the contexts of their calls, before the library waits for the writes.
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+	page := mygo.CallerPage(ctx)
+	a.creating.Store(page, &cancel)
+	defer a.creating.CompareAndDelete(page, &cancel)
 	d, err := a.deps.Get()
 	if err != nil {
 		return none, err
@@ -494,6 +506,14 @@ func (a *Artifacts) Create(ctx context.Context, req artifacts.ArtifactCreate, fo
 	return ArtifactCreated{Artifact: artifact, Notes: append([]string{}, notes...)}, nil
 }
 
+// CancelCreate gives up the Create under way of the calling page, if there is
+// one. An artifact it has published by then stays.
+func (a *Artifacts) CancelCreate(ctx context.Context) {
+	if cancel, ok := a.creating.Load(mygo.CallerPage(ctx)); ok {
+		(*cancel.(*context.CancelFunc))()
+	}
+}
+
 // Revise publishes the file, folder or zip at the one path as the next version
 // of an artifact, by the user: the network of the artifact stays as it is. Its
 // path must be one Inspect would take.
@@ -507,7 +527,8 @@ func (a *Artifacts) Revise(ctx context.Context, id string, paths []string) (Arti
 	if err != nil {
 		return none, err
 	}
-	artifact, notes, err := d.Library.Revise(ctx, id, library.Revision{Paths: paths, Author: library.AuthorUser})
+	// An accepted write outlives its page, as in Create.
+	artifact, notes, err := d.Library.Revise(context.WithoutCancel(ctx), id, library.Revision{Paths: paths, Author: library.AuthorUser})
 	if err != nil {
 		return none, err
 	}

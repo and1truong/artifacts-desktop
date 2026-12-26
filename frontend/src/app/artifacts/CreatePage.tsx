@@ -137,7 +137,7 @@ export function CreatePage({ folder }: { folder: number }) {
     const slug = formSlug(title.text);
     let created: ArtifactCreated;
     try {
-      created = await Artifacts.create.with({ signal: abort.signal })(
+      created = await Artifacts.create(
         {
           paths: chosen.paths,
           ...(slug && { slug }),
@@ -250,7 +250,11 @@ export function CreatePage({ folder }: { folder: number }) {
             type="button"
             className="button"
             onClick={() => {
-              upload.current?.abort();
+              // Leaving does not end an upload: the app has to be told.
+              if (upload.current) {
+                upload.current.abort();
+                void Artifacts.cancelCreate();
+              }
               router.navigate(listPath([], target));
             }}
           >
