@@ -39,6 +39,11 @@ func (l *Library) Import(ctx context.Context, old Old) (id string, skipped bool,
 	if !artifactfs.ValidID(old.ID) {
 		return "", false, ErrBadID
 	}
+	end, err := l.begin()
+	if err != nil {
+		return "", false, err
+	}
+	defer end()
 	imported := func() (string, bool, error) {
 		var id string
 		err := l.db.QueryRowContext(ctx, "SELECT artifact_id FROM imports WHERE source = ? AND source_id = ?",
@@ -81,6 +86,7 @@ func (l *Library) Import(ctx context.Context, old Old) (id string, skipped bool,
 	if err != nil {
 		return "", false, err
 	}
+	end()
 	l.changed(a.ID, OpCreate)
 	return a.ID, false, nil
 }

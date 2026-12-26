@@ -180,6 +180,11 @@ func (l *Library) Create(ctx context.Context, req New) (Artifact, []string, erro
 	if err != nil {
 		return none, nil, err
 	}
+	end, err := l.begin()
+	if err != nil {
+		return none, nil, err
+	}
+	defer end()
 	if err := unused(ctx, l.db, req.RequestID); err != nil {
 		return none, nil, err
 	}
@@ -213,6 +218,7 @@ func (l *Library) Create(ctx context.Context, req New) (Artifact, []string, erro
 	if err != nil {
 		return none, nil, err
 	}
+	end()
 	l.changed(a.ID, OpCreate)
 	return a, c.staged.Notes, nil
 }
@@ -411,6 +417,11 @@ func (l *Library) Revise(ctx context.Context, id string, rev Revision) (Artifact
 	if err != nil {
 		return none, nil, err
 	}
+	end, err := l.begin()
+	if err != nil {
+		return none, nil, err
+	}
+	defer end()
 	// Both checked again under the lock; here to refuse before the copy.
 	if err := unused(ctx, l.db, rev.RequestID); err != nil {
 		return none, nil, err
@@ -431,6 +442,7 @@ func (l *Library) Revise(ctx context.Context, id string, rev Revision) (Artifact
 	if err != nil {
 		return none, nil, err
 	}
+	end()
 	l.changed(id, OpVersion)
 	return a, c.staged.Notes, nil
 }
@@ -456,6 +468,11 @@ func (l *Library) RestoreVersion(ctx context.Context, id string, n int, note str
 	if err != nil {
 		return none, err
 	}
+	end, err := l.begin()
+	if err != nil {
+		return none, err
+	}
+	defer end()
 	v, err := l.Version(ctx, id, n)
 	if err != nil {
 		return none, err
@@ -476,6 +493,7 @@ func (l *Library) RestoreVersion(ctx context.Context, id string, n int, note str
 	if err != nil {
 		return none, err
 	}
+	end()
 	l.changed(id, OpVersion)
 	return a, nil
 }
@@ -714,7 +732,12 @@ func (l *Library) Delete(ctx context.Context, id string) error {
 	if l.store == nil {
 		return ErrReadOnly
 	}
-	err := func() error {
+	end, err := l.begin()
+	if err != nil {
+		return err
+	}
+	defer end()
+	err = func() error {
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		a, err := find(ctx, l.db, id)
@@ -741,6 +764,7 @@ func (l *Library) Delete(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	end()
 	l.changed(id, OpDelete)
 	return nil
 }

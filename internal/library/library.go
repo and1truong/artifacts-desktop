@@ -74,6 +74,7 @@ var (
 	ErrBadAuthor      = errors.New("bad author")
 	ErrRequestApplied = errors.New("request was already applied")
 	ErrReadOnly       = errors.New("the library is open read-only")
+	ErrClosed         = errors.New("the library is closing")
 )
 
 // StaleError is what Revise reports when the artifact has moved on from the
@@ -143,6 +144,11 @@ type Library struct {
 	mu       sync.Mutex
 	hookMu   sync.Mutex
 	onChange func(Change)
+	// closing, under closeMu, stops further writes; writes counts those under
+	// way, which Close waits for.
+	closeMu sync.Mutex
+	closing bool
+	writes  sync.WaitGroup
 }
 
 // Open opens or creates the library of the data directory dir, an absolute
@@ -217,8 +223,28 @@ func checkSchema(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-// Close closes the database.
-func (l *Library) Close() error { return l.db.Close() }
+// Close closes the database, after the writes under way that move files: an
+// app that quits must not cut one in two. No such write starts afterwards.
+func (l *Library) Close() error {
+	l.closeMu.Lock()
+	l.closing = true
+	l.closeMu.Unlock()
+	l.writes.Wait()
+	return l.db.Close()
+}
+
+// begin counts a write that moves files, for Close. end is called once what it
+// wrote is committed, and before the change hook, which may wait for the thread
+// that is in Close. It may be called again.
+func (l *Library) begin() (end func(), err error) {
+	l.closeMu.Lock()
+	defer l.closeMu.Unlock()
+	if l.closing {
+		return nil, ErrClosed
+	}
+	l.writes.Add(1)
+	return sync.OnceFunc(l.writes.Done), nil
+}
 
 // DB is the connection pool, for the packages with tables of their own. Keep
 // write transactions short.

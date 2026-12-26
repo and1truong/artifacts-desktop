@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -510,6 +511,77 @@ func TestNoVersionForAnArtifactTrashedMeanwhile(t *testing.T) {
 			wantEmptyStaging(t, l)
 		})
 	}
+}
+
+// Close, which quitting the app ends with, waits for a write under way: a bound
+// call runs on a goroutine of its own, which nothing else waits for.
+func TestCloseWaitsForWrites(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data")
+	l := open(t, dir)
+	paths := file(t, "page.html", "<p>one</p>")
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	l.now = func() time.Time {
+		once.Do(func() {
+			close(entered)
+			<-release
+		})
+		return time.Now()
+	}
+	var a Artifact
+	created := make(chan error, 1)
+	go func() {
+		var err error
+		a, _, err = l.Create(ctx, New{Paths: paths, Author: AuthorUser})
+		created <- err
+	}()
+	<-entered
+	closed := make(chan error, 1)
+	go func() { closed <- l.Close() }()
+	select {
+	case <-closed:
+		t.Error("closed with a write under way")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	if err := <-created; err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := <-closed; err != nil && !t.Failed() {
+		t.Fatalf("close: %v", err)
+	}
+	// Nothing starts once it is closing.
+	_, _, err := l.Create(ctx, New{Paths: paths, Author: AuthorUser})
+	wantErr(t, err, ErrClosed)
+	_, _, err = l.Revise(ctx, a.ID, Revision{Paths: paths, Author: AuthorUser})
+	wantErr(t, err, ErrClosed)
+	_, err = l.RestoreVersion(ctx, a.ID, 1, "")
+	wantErr(t, err, ErrClosed)
+	_, _, err = l.Import(ctx, Old{Source: "s", ID: "old", Dir: filepath.Dir(paths[0]), Title: "Old"})
+	wantErr(t, err, ErrClosed)
+	wantErr(t, l.Delete(ctx, a.ID), ErrClosed)
+	if _, err := open(t, dir).Get(ctx, a.ID); err != nil {
+		t.Errorf("after reopening: %v", err)
+	}
+}
+
+// The change hook is not part of the write: what it waits for, such as the main
+// thread, may be what waits in Close.
+func TestCloseDoesNotWaitForTheHook(t *testing.T) {
+	l := newLibrary(t)
+	closed := make(chan struct{})
+	l.SetChangeHook(func(Change) {
+		go func() {
+			l.Close()
+			close(closed)
+		}()
+		select {
+		case <-closed:
+		case <-time.After(5 * time.Second):
+			t.Error("Close waits for the hook")
+		}
+	})
+	create(t, l, New{})
 }
 
 func orphan(t *testing.T, dir string, path ...string) string {
