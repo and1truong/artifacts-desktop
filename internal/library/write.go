@@ -553,6 +553,14 @@ func (l *Library) publishNext(ctx context.Context, c content, id string, base in
 		return none, err
 	}
 	defer tx.Rollback()
+	// Again, in the transaction: Trash does not take mu. From here on it
+	// waits, as the transaction holds the write lock of the database.
+	if a, err = find(ctx, tx, id); err != nil {
+		return none, err
+	}
+	if err := revisable(a, base); err != nil {
+		return none, err
+	}
 	now := l.now().UnixMilli()
 	if err := insertVersion(ctx, tx, id, n, c.staged, author, note, now); err != nil {
 		return none, err

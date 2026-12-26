@@ -467,6 +467,51 @@ func TestCrashCleanup(t *testing.T) {
 }
 
 // orphan returns the content of the one file set aside from items/<path>.
+// A Trash that lands while a version is being published, after the check made
+// before the files are moved, still refuses the version.
+func TestNoVersionForAnArtifactTrashedMeanwhile(t *testing.T) {
+	for name, publish := range map[string]func(l *Library, id string) error{
+		"revise": func(l *Library, id string) error {
+			_, _, err := l.Revise(ctx, id, Revision{Paths: file(t, "page.html", "<p>two</p>"), Author: AuthorCLI, RequestID: "r1"})
+			return err
+		},
+		"restore": func(l *Library, id string) error {
+			_, err := l.RestoreVersion(ctx, id, 1, "")
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newLibrary(t)
+			a := create(t, l, New{})
+			trashed := false
+			// The clock is first read when the files get their time, which is
+			// between the check and the transaction.
+			l.now = func() time.Time {
+				if !trashed {
+					trashed = true
+					if _, err := l.Trash(ctx, a.ID); err != nil {
+						t.Error(err)
+					}
+				}
+				return time.Now()
+			}
+			wantErr(t, publish(l, a.ID), ErrInTrash)
+			got, err := l.Get(ctx, a.ID)
+			if err != nil || got.Version != 1 || !got.Network {
+				t.Errorf("version %d, network %v, %v", got.Version, got.Network, err)
+			}
+			if n := count(t, l, "versions"); n != 1 {
+				t.Errorf("%d versions", n)
+			}
+			if n := count(t, l, "requests"); n != 0 {
+				t.Errorf("%d requests recorded", n)
+			}
+			wantGone(t, l.VersionDir(a.ID, 2))
+			wantEmptyStaging(t, l)
+		})
+	}
+}
+
 func orphan(t *testing.T, dir string, path ...string) string {
 	t.Helper()
 	found, err := filepath.Glob(filepath.Join(dir, "orphans", "*", filepath.Join(path...)))
