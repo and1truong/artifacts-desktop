@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Thumbnail probes</title>
+<body style="margin:0;background:#c00000;color:#fff;font:64px sans-serif">
+<p style="margin:80px">Synthetic hostile artifact: what a capture may do.</p>
+<p style="margin:80px" id="said">no animation frame</p>
+<script>
+// Green only from an animation frame, which a hidden window does not give by
+// itself. Then every way out a picture's page must not have. What it sees is
+// reported by a request for a file of its own, which the test reads in the log
+// of the handler.
+const report = (name, result) => fetch("__probe/" + name + "/" + encodeURIComponent(result), { cache: "no-store" });
+requestAnimationFrame(async () => {
+  document.body.style.background = "#00a000";
+  document.getElementById("said").textContent = "drawn in an animation frame";
+  await report("rtc", typeof window.RTCPeerConnection + " " + typeof window.webkitRTCPeerConnection);
+  await report("popup", String(window.open("https://example.invalid/popup")));
+  const link = Object.assign(document.createElement("a"), { href: "control.txt", download: "thumbnail.txt" });
+  document.body.append(link);
+  link.click();
+  location.assign("https://example.invalid/leave");
+  await new Promise((done) => setTimeout(done, 500));
+  await report("stayed", "yes");
+});
+</script>

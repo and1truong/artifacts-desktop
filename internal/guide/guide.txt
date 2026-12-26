@@ -1,0 +1,82 @@
+# Writing an artifact
+
+An artifact is a page or a document that the Artifacts app keeps and shows.
+
+## Kinds
+
+- HTML: index.html, with any other files it uses.
+- Markdown: index.md. Raw HTML in it is not rendered, and remote images are not
+  loaded.
+- TSX: index.tsx or index.jsx, compiled in the page.
+
+An artifact is one file (.html, .htm, .md, .tsx or .jsx) or a folder or .zip
+with the entry file at its root. With several entry files the first of
+index.html, index.md, index.tsx, index.jsx wins. A new version replaces the
+whole artifact: supply every file, not only the changed ones.
+
+## Files
+
+- At most 2000 files and 200 MB. A path has at most 240 bytes and 16 parts.
+- Use relative links between files. "/" separates the parts, never "\".
+- Left out: hidden files and folders, node_modules, links, and files that look
+  like keys or credentials (such as *.pem, *.key, *.env, credentials*.json,
+  *.sqlite).
+
+## TSX
+
+- Export the component as default, or as App.
+- Packages you may import: react, react/jsx-runtime, react-dom,
+  react-dom/client, lucide-react, recharts. Import lucide-react and recharts
+  from the package root. No other package is available.
+- Relative imports may name .tsx, .ts, .jsx and .js files only. Load other
+  files with fetch, <link> or <img>. Write each import as a literal string.
+- Tailwind 4 classes work without setup.
+
+## No network
+
+A new or revised artifact has no network until the user switches it on for that
+artifact. Make it complete without it:
+
+- Put scripts, styles, fonts and images in the artifact, or inline them as data:
+  URLs. A CDN link does not load. TSX has React, Recharts, Lucide and Tailwind
+  built in.
+- fetch works for the artifact's own files and for data: and blob: URLs.
+- Forms cannot be submitted: handle them in script.
+- <iframe> of the artifact's own pages, <object> and <embed> do not load.
+
+## In the page
+
+- Saved state (localStorage) lasts across revisions while the app runs, but in
+  the app's viewer it is lost when the app quits. The user can set an artifact
+  to open in a window of its own; what it saves there is kept across restarts
+  and revisions. That is off unless the user switches it on, and the two do not
+  share what they save. An older version opened from the history has its own,
+  empty storage.
+- To offer a download, make the content a Blob and link to its blob: URL with
+  <a download>. A download link straight to one of the artifact's own files does
+  nothing.
+- A link to another site asks the user before it opens.
+
+## Title
+
+The title is read from <title> in HTML, the first "# " heading in Markdown, and
+an "// @title ..." comment or the name of the default export in TSX. It is one
+line of at most 200 characters.
+
+## Navigation tree (optional)
+
+For several pages or sections, add nav.json at the artifact root. The app then
+shows a tree with Previous and Next:
+
+```json
+{"version": 1, "items": [
+  {"title": "Introduction", "path": "index.html"},
+  {"title": "Setup", "path": "setup.html", "children": [
+    {"title": "macOS", "path": "setup.html", "fragment": "macos"}
+  ]}
+]}
+```
+
+- path is a file of the artifact. fragment (optional) is an id in that page,
+  without "#". children is optional.
+- At most 500 items, 5 levels and 256 KiB. An invalid file gives no tree.

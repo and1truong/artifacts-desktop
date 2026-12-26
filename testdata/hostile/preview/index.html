@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Hostile preview</title>
+<body>
+<p>Synthetic hostile upload: what the create page shows of it must run nothing.</p>
+<!-- MARKER is written by the test: a file of another artifact, which the app's
+     policy lets a frame of its own pages load, so that every load shows in the
+     handler's log. The first is plain markup: it shows that the preview drew
+     this page. The others are what only a script, or a refresh, asks for. -->
+<img src="MARKER?from=preview-markup" alt="">
+<meta http-equiv="refresh" content="1; url=MARKER?from=preview-refresh">
+<script>
+new Image().src = "MARKER?from=preview-script";
+parent.postMessage("ccv-preview", "*");
+</script>
+<img src="data:," alt="" onerror="new Image().src = 'MARKER?from=preview-handler'">
