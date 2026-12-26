@@ -355,7 +355,8 @@ export const Artifacts = {
   restoreVersion: bind<[string, number, string], Artifact>("Artifacts.RestoreVersion", (id: string, n: number, note: string) => [id, n, note]),
   /**
    * Search returns the ids of the artifacts in use that have the words of query,
-   * the best first: those of folder and of the folders under it, all for 0.
+   * the best first: those of folder and of the folders under it, all for 0. None
+   * is left out: the page filters them by tag, and List gives it every artifact.
    */
   search: bind<[string, number], string[]>("Artifacts.Search", (query: string, folder: number) => [query, folder]),
   /** SetNetwork switches the network of an artifact and returns it. */
@@ -375,7 +376,7 @@ export const Artifacts = {
   /**
    * Thumbnail returns the picture of the current version of an HTML or TSX
    * artifact as a data: URL, or "" while there is none: one is then made, and
-   * ThumbnailMade tells of it, unless it failed before.
+   * ThumbnailMade tells of it, unless it failed too often.
    */
   thumbnail: bind<[string], string>("Artifacts.Thumbnail", (id: string) => [id]),
   /** Trash moves an artifact to Trash and returns it. */

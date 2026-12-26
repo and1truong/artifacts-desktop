@@ -274,7 +274,7 @@ func (a *Artifacts) Source(ctx context.Context, id string) (artifacts.ArtifactSo
 
 // Thumbnail returns the picture of the current version of an HTML or TSX
 // artifact as a data: URL, or "" while there is none: one is then made, and
-// ThumbnailMade tells of it, unless it failed before.
+// ThumbnailMade tells of it, unless it failed too often.
 func (a *Artifacts) Thumbnail(ctx context.Context, id string) (string, error) {
 	d, err := a.deps.Get()
 	if err != nil {
