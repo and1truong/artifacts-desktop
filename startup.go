@@ -137,6 +137,22 @@ func startup(ctx context.Context, h host, state *instance) {
 	})
 }
 
+// lockWait is how long a start waits for a held lock. The command line takes it
+// for a moment to see whether an app runs (cmd/artifacts, running).
+const lockWait = 500 * time.Millisecond
+
+// lockData locks the file at path, waiting up to lockWait for who holds it.
+func lockData(path string) (*appcore.FileLock, error) {
+	deadline := time.Now().Add(lockWait)
+	for {
+		lock, err := appcore.LockFile(path)
+		if !errors.Is(err, appcore.ErrLocked) || time.Now().After(deadline) {
+			return lock, err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // prepare makes the data directory private, locks it and opens what is in it.
 // The caller owns the lock and the library. dir is the data directory.
 func prepare(ctx context.Context, h host) (lock *appcore.FileLock, deps *app.Deps, dir string, err error) {
@@ -148,7 +164,7 @@ func prepare(ctx context.Context, h host) (lock *appcore.FileLock, deps *app.Dep
 		return nil, nil, "", fmt.Errorf("data directory: %w", err)
 	}
 	path := filepath.Join(dir, "artifacts.lock")
-	lock, err = appcore.LockFile(path)
+	lock, err = lockData(path)
 	// The message of core's error names CC Viewer.
 	if errors.Is(err, appcore.ErrLocked) {
 		return nil, nil, "", fmt.Errorf("%s is in use by another Artifacts; quit it first (%w: %s)", dir, appcore.ErrLocked, path)

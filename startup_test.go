@@ -395,3 +395,23 @@ func TestQuitReason(t *testing.T) {
 		}
 	}
 }
+
+// The command line holds the lock of the data directory for a moment to see
+// whether an app runs: a start at that moment waits for it.
+func TestStartupWaitsForABriefLock(t *testing.T) {
+	f := newFakeHost(t)
+	data := filepath.Join(f.root, "data")
+	if err := os.Mkdir(data, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := appcore.LockFile(filepath.Join(data, "artifacts.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := time.AfterFunc(100*time.Millisecond, func() { lock.Close() })
+	defer released.Stop()
+	f.run(t)
+	if want := []string{"window"}; !slices.Equal(f.events, want) {
+		t.Errorf("events = %v (%s), want %v", f.events, f.detail, want)
+	}
+}
