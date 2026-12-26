@@ -24,6 +24,7 @@ import (
 	"devtools/artifacts/internal/guide"
 	"devtools/artifacts/internal/inbox"
 	"devtools/artifacts/internal/library"
+	"devtools/core/appcore"
 )
 
 const usage = `Usage:
@@ -60,7 +61,8 @@ type cli struct {
 	userData func() (string, error)
 	// launch starts the app in the background.
 	launch func() error
-	// grace is how long a running app has to answer before it is launched.
+	// grace is how long an app has to answer before it is launched, if it does
+	// not run.
 	grace time.Duration
 }
 
@@ -85,6 +87,17 @@ func launchApp() error {
 		return errors.New("open the Artifacts app to apply it")
 	}
 	return exec.Command("/usr/bin/open", "-g", "-b", appIdentifier).Run()
+}
+
+// running reports whether an app serves the data directory dir: it holds the
+// lock of it (startup.go).
+func running(dir string) bool {
+	lock, err := appcore.LockFileReadOnly(filepath.Join(dir, "artifacts.lock"))
+	if err == nil {
+		// Held for no longer than it takes to see that nobody else does.
+		lock.Close()
+	}
+	return errors.Is(err, appcore.ErrLocked)
 }
 
 // run carries out one command and returns the exit status.
@@ -217,8 +230,12 @@ func (c cli) send(ctx context.Context, command string, args []string) (int, erro
 		waited := time.Since(start)
 		if !launched && (waited >= c.grace || waited >= *wait) {
 			launched = true
-			if err := c.launch(); err != nil {
-				fmt.Fprintf(c.stderr, "artifacts %s: the app was not started: %v\n", command, err)
+			// Opening an app that runs makes it show its library window and
+			// take the focus (app.Windows.Reopen).
+			if !running(dir) {
+				if err := c.launch(); err != nil {
+					fmt.Fprintf(c.stderr, "artifacts %s: the app was not started: %v\n", command, err)
+				}
 			}
 		}
 		if waited >= *wait {

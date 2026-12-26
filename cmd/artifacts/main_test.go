@@ -15,6 +15,7 @@ import (
 	"devtools/artifacts/internal/guide"
 	"devtools/artifacts/internal/inbox"
 	"devtools/artifacts/internal/library"
+	"devtools/core/appcore"
 )
 
 // testCLI is a command on a temp data directory. It never launches anything.
@@ -261,6 +262,35 @@ func TestQueued(t *testing.T) {
 				t.Errorf("requests %v, %v", ready, err)
 			}
 		})
+	}
+}
+
+// An app that runs is left alone, however long it takes: opening it again would
+// bring its library window up over what the user is doing.
+func TestRunningAppIsNotLaunched(t *testing.T) {
+	c := newCLI(t)
+	// The lock the app holds on its data directory while it runs.
+	lock, err := appcore.LockFile(filepath.Join(c.data, "artifacts.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { lock.Close() })
+	source := write(t, filepath.Join(t.TempDir(), "a.md"), "# A")
+	if code := c.do("add", source, "--wait", "120ms"); code != 3 {
+		t.Fatalf("exit %d: %s", code, c.stderr.String())
+	}
+	if n := c.launches.Load(); n != 0 {
+		t.Errorf("%d launches of a running app", n)
+	}
+	// Once it has quit, its lock file stays and means nothing.
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if code := c.do("add", source, "--wait", "120ms"); code != 3 {
+		t.Fatalf("exit %d: %s", code, c.stderr.String())
+	}
+	if n := c.launches.Load(); n != 1 {
+		t.Errorf("%d launches of an app that has quit, want 1", n)
 	}
 }
 
