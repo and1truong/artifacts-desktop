@@ -39,5 +39,9 @@ export const versionLine = ({ author, createdAt }: Pick<Version, "author" | "cre
 
 export const restoreNote = (n: number): string => `Restored from version ${n}`;
 
+/** After an upload: the version it became, then what its import left out or chose. */
+export const uploadedMessage = (version: number, notes: readonly string[] | null): string =>
+  [`Uploaded as version ${version}.`, ...(notes ?? [])].join(" ");
+
 export const restoredMessage = (from: number, to: number): string =>
   `Restored version ${from} as version ${to}. Network is off.`;

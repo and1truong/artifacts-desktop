@@ -10,7 +10,7 @@ import { type MenuItems, MoreMenu } from "../Menu.tsx";
 import { showToast } from "../Toasts.tsx";
 import { useRun } from "./ClaudeForms.tsx";
 import { trashShown } from "./ConfirmTrash.tsx";
-import { openArtifactWindow, previousList, setSwitch } from "./data.ts";
+import { openArtifactWindow, previousList, setSwitch, uploadVersion } from "./data.ts";
 import { InfoPopover } from "./InfoPopover.tsx";
 import { OrganizeDialog } from "./OrganizeDialog.tsx";
 import { SeriesNav } from "./SeriesNav.tsx";
@@ -71,6 +71,11 @@ export function ViewerToolbar({
   // The entry file, which the scheme serves as text.
   if (artifact.kind === "tsx" && !previewing) items.push(["View source", () => openArtifactWindow(artifact.id, artifact.entry)]);
   items.push(["Copy path", copyPath]);
+  // Over the preview of an old version it would not be clear what is replaced.
+  if (!previewing) {
+    items.push(["Upload new version from file", () => void uploadVersion(router, artifact.id, "file")]);
+    items.push(["Upload new version from folder", () => void uploadVersion(router, artifact.id, "folder")]);
+  }
 
   return (
     <header className="topbar viewer-toolbar">

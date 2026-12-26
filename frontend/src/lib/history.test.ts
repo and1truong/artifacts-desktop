@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Version } from "../mygo.ts";
-import { authorLabel, previewKey, previewOf, restoredMessage, versionLine } from "./history.ts";
+import { authorLabel, previewKey, previewOf, restoredMessage, uploadedMessage, versionLine } from "./history.ts";
 import { frameKey } from "./view.ts";
 
 const version = (n: number): Version => ({
@@ -43,4 +43,12 @@ test("the lines of the history", () => {
   expect(authorLabel("agent")).toBe("Claude");
   expect(authorLabel("robot")).toBe("robot");
   expect(restoredMessage(1, 4)).toBe("Restored version 1 as version 4. Network is off.");
+});
+
+test("what is told after an upload: the version, then the notes", () => {
+  expect(uploadedMessage(4, [])).toBe("Uploaded as version 4.");
+  expect(uploadedMessage(2, null)).toBe("Uploaded as version 2.");
+  expect(uploadedMessage(2, ["Entry: a.html.", "1 hidden file left out."])).toBe(
+    "Uploaded as version 2. Entry: a.html. 1 hidden file left out.",
+  );
 });

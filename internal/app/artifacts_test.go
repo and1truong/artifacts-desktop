@@ -39,13 +39,14 @@ func TestServicesBeforeStartup(t *testing.T) {
 	_, versions := service.Versions(ctx, "demo")
 	_, versionSource := service.VersionSource(ctx, "demo", 1)
 	_, restoreVersion := service.RestoreVersion(ctx, "demo", 1, "")
+	_, uploaded := service.Revise(ctx, "demo", nil)
 	_, historyAddress := info.HistoryURL("demo", 1)
 	claude := NewClaude(holder)
 	_, asked := claude.Create(ctx, ClaudeCreate{}, nil)
 	_, revised := claude.Revise(ctx, "demo", "", nil)
 	for i, err := range []error{list, view, source, update, network, own, snippets, service.OpenWindow(ctx, "demo"), get, url, info.OpenWindow("/"),
 		inspect, made, listTrash, trash, restore, found, service.Delete(ctx, "demo"),
-		versions, versionSource, restoreVersion, historyAddress, asked, revised} {
+		versions, versionSource, restoreVersion, historyAddress, asked, revised, uploaded} {
 		if !errors.Is(err, ErrStarting) {
 			t.Errorf("call %d: %v", i, err)
 		}
@@ -386,7 +387,8 @@ func TestImportRefusesTheDataOfTheApp(t *testing.T) {
 		ws.fileDropped(&mygo.FileDropEvent{Paths: paths})
 		_, inspect := service.Inspect(ctx, paths)
 		_, made := service.Create(ctx, artifacts.ArtifactCreate{Paths: paths}, 0)
-		for _, err := range []error{inspect, made} {
+		_, revised := service.Revise(ctx, a.ID, paths)
+		for _, err := range []error{inspect, made, revised} {
 			if err == nil || !strings.Contains(err.Error(), "the data of Artifacts") {
 				t.Errorf("%s: %v", path, err)
 			}
@@ -394,5 +396,44 @@ func TestImportRefusesTheDataOfTheApp(t *testing.T) {
 	}
 	if list, err := d.Library.List(ctx); err != nil || len(list) != 1 {
 		t.Errorf("%d artifacts, %v", len(list), err)
+	}
+}
+
+// A new version uploaded by hand (M6) takes a granted path only, is by the user,
+// and leaves the network as it is.
+func TestReviseByHand(t *testing.T) {
+	ctx := context.Background()
+	holder, d := testDeps(t)
+	ws, _ := fakeWindows()
+	service := NewArtifacts(holder, ws)
+	a := create(t, d, library.AuthorUser, "page.html", "one")
+
+	paths := upload(t, "page.html", "two")
+	if _, err := service.Revise(ctx, a.ID, paths); !errors.Is(err, artifacts.ErrBadPath) {
+		t.Errorf("not granted: %v", err)
+	}
+	service.open = func(mygo.OpenDialogOptions) ([]string, error) { return paths, nil }
+	if _, err := service.PickFiles(ctx, "file"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := service.Revise(ctx, a.ID, paths)
+	if err != nil || got.Notes == nil || got.Artifact.Version != 2 || !got.Artifact.Network {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	if _, err := service.SetNetwork(ctx, a.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = service.Revise(ctx, a.ID, paths); err != nil || got.Artifact.Version != 3 || got.Artifact.Network {
+		t.Errorf("%+v, %v", got, err)
+	}
+	versions, err := service.Versions(ctx, a.ID)
+	if err != nil || len(versions) != 3 || versions[0].Author != library.AuthorUser {
+		t.Errorf("%+v, %v", versions, err)
+	}
+	if _, err := service.Trash(ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Revise(ctx, a.ID, paths); !errors.Is(err, library.ErrInTrash) {
+		t.Errorf("in Trash: %v", err)
 	}
 }

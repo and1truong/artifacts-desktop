@@ -494,6 +494,26 @@ func (a *Artifacts) Create(ctx context.Context, req artifacts.ArtifactCreate, fo
 	return ArtifactCreated{Artifact: artifact, Notes: append([]string{}, notes...)}, nil
 }
 
+// Revise publishes the file, folder or zip at the one path as the next version
+// of an artifact, by the user: the network of the artifact stays as it is. Its
+// path must be one Inspect would take.
+func (a *Artifacts) Revise(ctx context.Context, id string, paths []string) (ArtifactCreated, error) {
+	var none ArtifactCreated
+	d, err := a.deps.Get()
+	if err != nil {
+		return none, err
+	}
+	paths, err = a.granted(d, paths)
+	if err != nil {
+		return none, err
+	}
+	artifact, notes, err := d.Library.Revise(ctx, id, library.Revision{Paths: paths, Author: library.AuthorUser})
+	if err != nil {
+		return none, err
+	}
+	return ArtifactCreated{Artifact: artifact, Notes: append([]string{}, notes...)}, nil
+}
+
 // ListTrash returns the artifacts in Trash, the last moved there first.
 func (a *Artifacts) ListTrash(ctx context.Context) ([]library.Artifact, error) {
 	d, err := a.deps.Get()

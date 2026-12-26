@@ -2,7 +2,8 @@
 
 import { type RefObject, useCallback, useEffect, useState } from "react";
 import { createLatest } from "../../../../../ccviewer/frontend/src/lib/latest.ts";
-import { listPath } from "../../lib/router.ts";
+import { uploadedMessage } from "../../lib/history.ts";
+import { listPath, type Router } from "../../lib/router.ts";
 import { createSnippets } from "../../lib/snippets.ts";
 import { type Artifact, Artifacts, events, type Part } from "../../mygo.ts";
 import { errorText } from "../context.ts";
@@ -25,6 +26,25 @@ export function setSwitch(artifact: Artifact, name: "setNetwork" | "setOwnWindow
 
 export function openArtifactWindow(id: string, ...file: string[]): void {
   Artifacts.openWindow(id, ...file).catch((error: unknown) => showToast(errorText(error)));
+}
+
+/**
+ * Asks for a file or a folder and publishes it as the next version of the
+ * artifact id. Nothing when the dialog is cancelled or the screen was left.
+ */
+export async function uploadVersion(router: Router, id: string, mode: "file" | "folder"): Promise<void> {
+  const onScreen = router.tokens.take();
+  try {
+    const paths = await Artifacts.pickFiles(mode);
+    if (!onScreen() || !paths || paths.length === 0) return;
+    showToast("Uploading…");
+    const { artifact, notes } = await Artifacts.revise(id, paths);
+    artifactsChanged();
+    // With an action it stays longer, which notes need.
+    showToast(uploadedMessage(artifact.version, notes), notes?.length ? { label: "OK", run: () => {} } : undefined);
+  } catch (error) {
+    showToast(`Error: ${errorText(error)}`);
+  }
 }
 
 /**

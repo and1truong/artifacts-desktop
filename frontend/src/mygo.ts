@@ -326,7 +326,7 @@ export const Artifacts = {
   /**
    * Inspect says what artifact the file, folder or zip at the one path would make.
    * The path must be one PickFiles returned or one dropped on a window of the app,
-   * else "bad path".
+   * else "bad path", and neither in the data of the app nor around it.
    */
   inspect: bind<[string[]], ArtifactInspection>("Artifacts.Inspect", (paths: string[]) => [paths]),
   /** List returns the artifacts in use, their tags and how many are in Trash. */
@@ -353,6 +353,12 @@ export const Artifacts = {
    * network off, and returns the artifact.
    */
   restoreVersion: bind<[string, number, string], Artifact>("Artifacts.RestoreVersion", (id: string, n: number, note: string) => [id, n, note]),
+  /**
+   * Revise publishes the file, folder or zip at the one path as the next version
+   * of an artifact, by the user: the network of the artifact stays as it is. Its
+   * path must be one Inspect would take.
+   */
+  revise: bind<[string, string[]], ArtifactCreated>("Artifacts.Revise", (id: string, paths: string[]) => [id, paths]),
   /**
    * Search returns the ids of the artifacts in use that have the words of query,
    * the best first: those of folder and of the folders under it, all for 0. None
