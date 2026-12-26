@@ -345,3 +345,19 @@ func TestNavService(t *testing.T) {
 		t.Error("bad id")
 	}
 }
+
+// The page filters what is found, by tag and folder: a search that left some out
+// would lose matches.
+func TestSearchReturnsEveryHit(t *testing.T) {
+	ctx := context.Background()
+	holder, d := testDeps(t)
+	service := NewArtifacts(holder, NewWindows(true))
+	const total = 501
+	for range total {
+		create(t, d, library.AuthorUser, "page.md", "zebra")
+	}
+	d.SyncSearch(ctx)
+	if ids, err := service.Search(ctx, "zebra", 0); err != nil || len(ids) != total {
+		t.Errorf("%d of %d, %v", len(ids), total, err)
+	}
+}

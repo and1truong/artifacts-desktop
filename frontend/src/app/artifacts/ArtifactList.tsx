@@ -124,7 +124,7 @@ function Filled({ data, overview, tags, folder, q }: Filtered & { data: Listed; 
   const [sort, setSort] = useStoredChoice(SORT_KEY, SORTS);
   const [layout, setLayout] = useStoredChoice(LAYOUT_KEY, LAYOUTS);
   const query = q.trim();
-  // With the folder, so that the most hits a search gives are all of it.
+  // Every hit of the folder: the tags are filtered here.
   const found = useSearch(query, folder);
 
   const tree = folderTree(overview.folders);

@@ -202,17 +202,18 @@ func (a *Artifacts) List(ctx context.Context) (ArtifactList, error) {
 	return result, nil
 }
 
-// maxHits is how many artifacts a search returns at most.
-const maxHits = 500
+// maxSnippets is how many snippets one call makes at most.
+const maxSnippets = 500
 
 // Search returns the ids of the artifacts in use that have the words of query,
-// the best first: those of folder and of the folders under it, all for 0.
+// the best first: those of folder and of the folders under it, all for 0. None
+// is left out: the page filters them by tag, and List gives it every artifact.
 func (a *Artifacts) Search(ctx context.Context, query string, folder int64) ([]string, error) {
 	d, err := a.deps.Get()
 	if err != nil {
 		return nil, err
 	}
-	return d.Search.Search(ctx, query, folder, maxHits)
+	return d.Search.Search(ctx, query, folder, 0)
 }
 
 // Snippets returns a piece of the text of each of the artifacts, around a match
@@ -222,8 +223,8 @@ func (a *Artifacts) Snippets(ctx context.Context, query string, ids []string) ([
 	if err != nil {
 		return nil, err
 	}
-	if len(ids) > maxHits {
-		ids = ids[:maxHits]
+	if len(ids) > maxSnippets {
+		ids = ids[:maxSnippets]
 	}
 	return d.Search.Snippets(ctx, query, ids)
 }
