@@ -72,9 +72,15 @@ type thumbnails struct {
 	// does.
 	capture func(ctx context.Context, url string, tsx bool) ([]byte, error)
 	made    func(ThumbnailInfo)
+	write   func(path string, data []byte) error
 	limit   time.Duration
 
-	// mu is never held while a window is waited for: the main thread takes it.
+	// files orders the writing of a picture and remove, so that nothing is
+	// written for what is deleted. It is taken before mu.
+	files sync.Mutex
+
+	// mu is never held while a window, the library or the disk is waited for:
+	// the main thread takes it.
 	mu    sync.Mutex
 	queue []thumbnailJob
 	// waiting are the jobs of queue and the one under way, by key.
@@ -87,7 +93,7 @@ type thumbnails struct {
 }
 
 func newThumbnails(capture func(context.Context, string, bool) ([]byte, error), made func(ThumbnailInfo)) *thumbnails {
-	return &thumbnails{capture: capture, made: made, limit: thumbnailLimit, waiting: map[string]bool{}, failed: map[string]bool{}}
+	return &thumbnails{capture: capture, made: made, write: writeThumbnail, limit: thumbnailLimit, waiting: map[string]bool{}, failed: map[string]bool{}}
 }
 
 func thumbnailFile(lib *library.Library, id string, n int) string {
@@ -184,15 +190,17 @@ func (t *thumbnails) make(ctx context.Context, job thumbnailJob) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	// One lock with remove, so that nothing is written for what is deleted.
+	t.files.Lock()
+	defer t.files.Unlock()
 	t.mu.Lock()
-	defer t.mu.Unlock()
+	stopped := t.stopped
+	t.mu.Unlock()
 	// The page served was the current one: a new version in between would be
 	// kept under the old number.
-	if t.stopped || errors.Is(ctx.Err(), context.Canceled) || !current() {
+	if stopped || errors.Is(ctx.Err(), context.Canceled) || !current() {
 		return false, nil
 	}
-	return true, writeThumbnail(thumbnailFile(job.deps.Library, job.id, job.version), small)
+	return true, t.write(thumbnailFile(job.deps.Library, job.id, job.version), small)
 }
 
 // writeThumbnail puts data at path in one step, and removes the pictures of
@@ -233,8 +241,8 @@ func (t *thumbnails) remove(lib *library.Library, id string) {
 	if !artifactfs.ValidID(id) {
 		return
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	t.files.Lock()
+	defer t.files.Unlock()
 	if err := os.RemoveAll(filepath.Join(lib.ThumbnailsDir(), id)); err != nil {
 		log.Printf("artifact %s: removing its thumbnail: %s", id, redact.String(err.Error()))
 	}

@@ -189,6 +189,53 @@ func TestThumbnailsGiveUp(t *testing.T) {
 	}
 }
 
+// suspend and stop run on the main thread, so they must not wait for the disk;
+// remove must, so that nothing is written for what is deleted.
+func TestThumbnailWriteDoesNotHoldUpSuspend(t *testing.T) {
+	ctx := context.Background()
+	_, d := testDeps(t)
+	a := create(t, d, library.AuthorUser, "page.html", "<p>one</p>")
+	picture := pngOf(t, 4, 4, func(int, int) color.RGBA { return color.RGBA{A: 255} })
+	q, made := fakeThumbnails(func(context.Context, string, bool) ([]byte, error) { return picture, nil })
+	writing, release := make(chan struct{}), make(chan struct{})
+	q.write = func(path string, data []byte) error {
+		close(writing)
+		<-release
+		return writeThumbnail(path, data)
+	}
+	q.get(ctx, d, a.ID)
+	<-writing
+	done := make(chan struct{})
+	go func() {
+		q.suspend()
+		q.stop()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		close(release)
+		t.Fatal("suspend and stop wait for the write")
+	}
+	removed := make(chan struct{})
+	go func() {
+		q.remove(d.Library, a.ID)
+		close(removed)
+	}()
+	select {
+	case <-removed:
+		t.Error("remove did not wait for the write")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	<-removed
+	<-made
+	idle(t, q)
+	if _, err := os.Stat(thumbnailFile(d.Library, a.ID, 1)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("written for what was removed: %v", err)
+	}
+}
+
 func TestThumbnailOfMarkdownIsNotCaptured(t *testing.T) {
 	_, d := testDeps(t)
 	a := create(t, d, library.AuthorUser, "page.md", "# x")
