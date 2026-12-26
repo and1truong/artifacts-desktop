@@ -86,19 +86,10 @@ func (x *Index) Search(ctx context.Context, query string, folder int64, limit in
 		return nil, fmt.Errorf("search: %w", err)
 	}
 
-	text := func(row int64) (d document, err error) {
-		err = x.lib.DB().QueryRowContext(ctx, "SELECT title, meta, body, code FROM search_docs WHERE id = ?", row).
-			Scan(&d.title, &d.meta, &d.body, &d.code)
-		return d, err
-	}
 	if accented {
 		exact := needles(terms, unicode.ToLower)
 		for i := range list {
-			d, err := text(list[i].row)
-			if err != nil {
-				continue // indexed again meanwhile
-			}
-			list[i].exact = hasAll(exact, unicode.ToLower, d.title, d.meta, d.body, d.code)
+			list[i].exact = x.hasExact(ctx, list[i].row, exact)
 		}
 		slices.SortStableFunc(list, func(a, b found) int {
 			switch {
@@ -117,6 +108,24 @@ func (x *Index) Search(ctx context.Context, query string, folder int64, limit in
 		ids = append(ids, f.id)
 	}
 	return ids, ctx.Err()
+}
+
+// hasExact reports whether the text indexed in row has every needle, but for
+// case; false when the row is gone, indexed again meanwhile. Every hit is looked
+// at, as any may have them, and its text is large: one column is held at a time,
+// and no more are read once all are found.
+func (x *Index) hasExact(ctx context.Context, row int64, all []needle) bool {
+	left := slices.Clone(all)
+	for _, column := range []string{"title", "meta", "body", "code"} {
+		var text string
+		if err := x.lib.DB().QueryRowContext(ctx, "SELECT "+column+" FROM search_docs WHERE id = ?", row).Scan(&text); err != nil {
+			return false
+		}
+		if left = missing(left, unicode.ToLower, text); len(left) == 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // Snippets returns a piece of the text of each artifact of ids, around a match
@@ -227,23 +236,49 @@ func matchAt(text []rune, toks []span, i int, n needle) (span, bool) {
 	return m, true
 }
 
-// hasAll reports whether every needle is in one of the texts, as fold makes
-// them.
-func hasAll(all []needle, fold func(rune) rune, texts ...string) bool {
-	missing := slices.Clone(all)
-	for _, s := range texts {
-		text := []rune(strings.Map(fold, s))
-		toks := tokens(text)
-		missing = slices.DeleteFunc(missing, func(n needle) bool {
-			for i := range toks {
-				if _, ok := matchAt(text, toks, i, n); ok {
-					return true
-				}
-			}
-			return false
-		})
+// missing takes out of all the needles that text has, as fold makes it, and
+// returns the rest. It reads text in place, with no copy of it.
+func missing(all []needle, fold func(rune) rune, text string) []needle {
+	for at := nextToken(text, 0, fold); at < len(text) && len(all) > 0; {
+		all = slices.DeleteFunc(all, func(n needle) bool { return startsAt(text, at, n, fold) })
+		end := strings.IndexFunc(text[at:], func(r rune) bool { return !tokenRune(fold(r)) })
+		if end < 0 {
+			break
+		}
+		at = nextToken(text, at+end, fold)
 	}
-	return len(missing) == 0
+	return all
+}
+
+// nextToken returns where the first token from at begins, or the end of text.
+func nextToken(text string, at int, fold func(rune) rune) int {
+	if i := strings.IndexFunc(text[at:], func(r rune) bool { return tokenRune(fold(r)) }); i >= 0 {
+		return at + i
+	}
+	return len(text)
+}
+
+// startsAt is matchAt on a text read in place, for the token that begins at at.
+func startsAt(text string, at int, n needle, fold func(rune) rune) bool {
+	for k, want := range n.tokens {
+		if k > 0 {
+			at = nextToken(text, at, fold)
+		}
+		for _, r := range want {
+			got, size := utf8.DecodeRuneInString(text[at:])
+			if size == 0 || fold(got) != r {
+				return false
+			}
+			at += size
+		}
+		if n.prefix && k == len(n.tokens)-1 {
+			return true
+		}
+		if got, size := utf8.DecodeRuneInString(text[at:]); size > 0 && tokenRune(fold(got)) {
+			return false
+		}
+	}
+	return len(n.tokens) > 0
 }
 
 // snippet cuts a piece around the first match out of the first text that has

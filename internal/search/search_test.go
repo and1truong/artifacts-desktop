@@ -4,10 +4,12 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
@@ -377,5 +379,59 @@ func TestFolder(t *testing.T) {
 	// The one outside ranks first, and takes no place of the limit.
 	if got, err := x.Search(ctx, "zebra", top.ID, 1); err != nil || !slices.Equal(got, []string{direct.ID}) {
 		t.Errorf("limit in a folder: %v, %v", got, err)
+	}
+}
+
+// A query with diacritics reads the text of every hit. It must not copy it, and
+// every hit is still returned in its place.
+func TestAccentedSearchMemory(t *testing.T) {
+	l, x := setUp(t)
+	text := strings.Repeat("ma ", maxFileBytes/4)
+	var plain []string
+	for range 4 {
+		plain = append(plain, add(t, l, x, library.New{}, map[string]string{"a.md": text}).ID)
+	}
+	exact := add(t, l, x, library.New{}, map[string]string{"a.md": text + "má"})
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	got, err := x.Search(ctx, "má", 0, 0)
+	runtime.ReadMemStats(&after)
+	if err != nil || len(got) != 5 || got[0] != exact.ID {
+		t.Fatalf("%v, %v", got, err)
+	}
+	for _, id := range plain {
+		if !slices.Contains(got, id) {
+			t.Errorf("%s is lost", id)
+		}
+	}
+	per := (after.TotalAlloc - before.TotalAlloc) / 5
+	if per > 4*uint64(len(text)) {
+		t.Errorf("%d bytes allocated for each hit of %d bytes of text", per, len(text))
+	}
+}
+
+// The words of a query with diacritics, as typed: whole but for the last, and a
+// word of several tokens one after the other.
+func TestExactMatch(t *testing.T) {
+	for _, c := range []struct {
+		query, text string
+		want        bool
+	}{
+		{"má", "MÁ", true},
+		{"má", "ma", false},
+		{"má", "xmá", false},
+		{"má", "(mát)", true},
+		{"má x", "mát x", false},
+		{"má x", "x, má", true},
+		{"đường-dẫn", "Đường / dẫn.", true},
+		{"đường-dẫn", "đường x dẫn", false},
+		{"đường-dẫn", "đường", false},
+		{"đường-dẫn x", "đường dẫnn x", false},
+		{"dẫn đường", "đường dẫn", true},
+	} {
+		got := len(missing(needles(terms(c.query), unicode.ToLower), unicode.ToLower, c.text)) == 0
+		if got != c.want {
+			t.Errorf("%q in %q = %v", c.query, c.text, got)
+		}
 	}
 }
