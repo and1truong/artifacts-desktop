@@ -41,7 +41,7 @@ type Windows struct {
 	all func() []*mygo.Window
 
 	mu   sync.Mutex
-	open []*mygo.Window // oldest first; may hold closed ones
+	open []*mygo.Window // oldest first; closed ones are dropped
 
 	// newPane creates the window of an artifact (artifactwindow.go).
 	newPane func(key artifactfs.OriginKey, id, title, file string) (artifactPane, error)
@@ -109,7 +109,7 @@ func (ws *Windows) Open(route string) error {
 	// What the user drops may be imported. Learned here, in Go, and not from
 	// the page; MyGo calls this before it tells the page.
 	w.OnFileDrop(ws.fileDropped)
-	w.OnClosed(ws.windowClosed)
+	w.OnClosed(ws.appWindowClosed)
 
 	ws.mu.Lock()
 	ws.open = append(ws.open, w)
@@ -119,6 +119,17 @@ func (ws *Windows) Open(route string) error {
 
 // fileDropped records what was dropped on an app window.
 func (ws *Windows) fileDropped(e *mygo.FileDropEvent) { ws.grants.Add(e.Paths) }
+
+// appWindowClosed forgets the app windows that are closed, then sees to the
+// captures.
+func (ws *Windows) appWindowClosed() {
+	ws.mu.Lock()
+	// Listed under the lock, so that a window just added to open is in it.
+	live := ws.all()
+	ws.open = slices.DeleteFunc(ws.open, func(w *mygo.Window) bool { return !slices.Contains(live, w) })
+	ws.mu.Unlock()
+	ws.windowClosed()
+}
 
 // OpenMain opens the window the app starts with.
 func (ws *Windows) OpenMain() {
