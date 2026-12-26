@@ -238,3 +238,53 @@ func TestWindowsHearOfChanges(t *testing.T) {
 		t.Errorf("changes = %+v, want %+v", got, want)
 	}
 }
+
+// pauseWatch is an InboxWatcher that tells for how long each wait may last.
+type pauseWatch struct {
+	fakeWatch
+	pauses chan time.Duration
+}
+
+func (w pauseWatch) Next(ctx context.Context) ([]mygo.FileEvent, error) {
+	deadline, _ := ctx.Deadline()
+	select {
+	case w.pauses <- time.Until(deadline):
+	case <-ctx.Done():
+	}
+	return w.fakeWatch.Next(ctx)
+}
+
+// The pause before requests left by a scan are tried again doubles when it has
+// passed, not with each event of the inbox.
+func TestServeInboxRetryPause(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		first  time.Duration
+		events bool
+		want   []time.Duration
+	}{
+		{"events", time.Minute, true, []time.Duration{time.Minute, time.Minute, time.Minute, time.Minute}},
+		{"timeouts", 100 * time.Millisecond, false, []time.Duration{100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			x := newInboxTest(t)
+			x.ws.inboxRetry = tc.first
+			staging := filepath.Join(x.data, "staging")
+			if err := os.Chmod(staging, 0o500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.Chmod(staging, 0o700) })
+			x.submit(t, inbox.Request{Op: inbox.OpAdd}, "# One\n")
+			watch := pauseWatch{fakeWatch{events: make(chan error)}, make(chan time.Duration, 100)}
+			x.serve(t, func(context.Context, string) (InboxWatcher, error) { return watch, nil })
+			for i, want := range tc.want {
+				if got := receive(t, watch.pauses); got > want || got <= want*3/4 {
+					t.Fatalf("pause %d = %v, want %v", i, got, want)
+				}
+				if tc.events {
+					watch.events <- nil
+				}
+			}
+		})
+	}
+}

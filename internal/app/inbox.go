@@ -24,7 +24,7 @@ var InboxApplied = mygo.NewEvent[[]inbox.Result]("InboxApplied")
 // inboxRetry is the pause before the inbox is watched again after its watch
 // failed or ended. A folder that cannot be watched is so read every inboxRetry.
 // It is also the first pause before requests left by a scan are tried again,
-// which doubles up to inboxRetryMax while they are left.
+// which doubles up to inboxRetryMax each time it has passed with them left.
 const (
 	inboxRetry    = 2 * time.Second
 	inboxRetryMax = 5 * time.Minute
@@ -46,19 +46,19 @@ func WatchInbox(ctx context.Context, dir string) (InboxWatcher, error) {
 }
 
 // nextWithin waits for the next events, for no longer than limit when it is not
-// 0. That it passed is no error.
-func nextWithin(ctx context.Context, watcher InboxWatcher, limit time.Duration) error {
+// 0. passed reports that the limit ended the wait, which is no error.
+func nextWithin(ctx context.Context, watcher InboxWatcher, limit time.Duration) (passed bool, err error) {
 	wait := ctx
 	if limit > 0 {
 		var cancel context.CancelFunc
 		wait, cancel = context.WithTimeout(ctx, limit)
 		defer cancel()
 	}
-	_, err := watcher.Next(wait)
+	_, err = watcher.Next(wait)
 	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-		return nil
+		return true, nil
 	}
-	return err
+	return false, err
 }
 
 // ServeInbox applies the requests in the inbox of dataDir, those that wait and
@@ -101,13 +101,17 @@ func (ws *Windows) ServeInbox(ctx context.Context, applier *inbox.Applier, dataD
 			// What a scan leaves makes no event, so it is also tried again after
 			// a pause.
 			var pause time.Duration
+			var passed bool
 			for {
-				if scan() {
-					pause = min(max(2*pause, ws.inboxRetry), inboxRetryMax)
-				} else {
+				switch {
+				case !scan():
 					pause = 0
+				case pause == 0:
+					pause = ws.inboxRetry
+				case passed:
+					pause = min(2*pause, inboxRetryMax)
 				}
-				if err := nextWithin(ctx, watcher, pause); err != nil {
+				if passed, err = nextWithin(ctx, watcher, pause); err != nil {
 					break
 				}
 			}
