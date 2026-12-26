@@ -233,7 +233,10 @@ func TestNetworkOffLeaks(t *testing.T) {
 	}) {
 		t.Fatalf("harness: no window of %s: %+v", leakControlID, r.windows(t))
 	}
-	if err := a.Wait(control, `document.readyState === "complete"`, 10*time.Second); err != nil {
+	// The window has the address before its document does: the empty one it
+	// starts with is "complete" too, and what it fetches dies with it.
+	loaded := `location.href.startsWith("` + r.base(leakControlID) + `") && document.readyState === "complete"`
+	if err := a.Wait(control, loaded, 10*time.Second); err != nil {
 		t.Fatalf("harness: %v", err)
 	}
 	if err := a.Eval(control, `(() => { fetch("https://192.0.2.1:`+strconv.Itoa(tcpControl)+`/probe", { mode: "no-cors" }).catch(() => {}); return true })()`, nil); err != nil {
