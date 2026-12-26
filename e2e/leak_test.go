@@ -8,6 +8,13 @@ package e2e
 // own window and in the hidden window of its capture, each to a port of its own
 // on TEST-NET-1. Nothing answers there, so an attempt stays for nettop to show:
 // no server, and nothing reached.
+//
+// What it cannot prove: the dead proxy of a capture sends its TCP to
+// 127.0.0.1:9, so it never shows as 192.0.2.1. The TCP ports of the capture
+// stay silent with the preconnect lock or without it, and can fail only once
+// the proxy is gone too. That the capture's web view is locked shows in its
+// RTCPeerConnection, which the same call turns off; that the lock stops the
+// preconnect shows in the frame and the window.
 
 import (
 	"context"
@@ -180,10 +187,11 @@ func TestNetworkOffLeaks(t *testing.T) {
 
 	got := reports()
 	for _, place := range leakPlaces {
-		rtc, ran := got[place+"-rtc"]
+		rtc := got[place+"-rtc"]
 		t.Logf("%-7s RTCPeerConnection: %q; done: %q", place, rtc, got[place+"-done"])
-		if ran && rtc != "undefined" {
-			t.Errorf("the %s has WebRTC: typeof RTCPeerConnection is %q", place, rtc)
+		// "" is a page that did not report, which proves nothing.
+		if rtc != "undefined" {
+			t.Errorf("typeof RTCPeerConnection in the %s is %q, want undefined", place, rtc)
 		}
 		for i, vector := range leakVectors {
 			if line, ok := seen.line(ports[place] + i); ok {
