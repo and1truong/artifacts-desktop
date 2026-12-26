@@ -229,10 +229,11 @@ func (c cli) send(ctx context.Context, command string, args []string) (int, erro
 		}
 		waited := time.Since(start)
 		if !launched && (waited >= c.grace || waited >= *wait) {
-			launched = true
 			// Opening an app that runs makes it show its library window and
-			// take the focus (app.Windows.Reopen).
+			// take the focus (app.Windows.Reopen). One that holds the lock may
+			// be quitting: it is looked for again at every poll.
 			if !running(dir) {
+				launched = true
 				if err := c.launch(); err != nil {
 					fmt.Fprintf(c.stderr, "artifacts %s: the app was not started: %v\n", command, err)
 				}

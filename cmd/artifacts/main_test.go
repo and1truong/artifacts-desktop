@@ -302,3 +302,25 @@ func TestRelativeDataDir(t *testing.T) {
 		t.Errorf("exit %d: %s", code, c.stderr.String())
 	}
 }
+
+// An app that was quitting when the request was sent still holds its lock at
+// the first look, and is launched once it has let go.
+func TestAppThatQuitsIsLaunched(t *testing.T) {
+	c := newCLI(t)
+	if err := os.MkdirAll(c.data, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := appcore.LockFile(filepath.Join(c.data, "artifacts.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	quit := time.AfterFunc(200*time.Millisecond, func() { lock.Close() })
+	defer quit.Stop()
+	source := write(t, filepath.Join(t.TempDir(), "a.md"), "# A")
+	if code := c.do("add", source, "--wait", "600ms"); code != 3 {
+		t.Fatalf("exit %d: %s", code, c.stderr.String())
+	}
+	if n := c.launches.Load(); n != 1 {
+		t.Errorf("%d launches, want 1", n)
+	}
+}
