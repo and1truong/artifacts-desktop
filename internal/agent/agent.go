@@ -186,8 +186,12 @@ func readVersion(ctx context.Context, dir string) (sources []File, kept []string
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if !d.Type().IsRegular() {
+		if d.IsDir() {
 			return nil
+		}
+		// Leaving it out would remove it from the next version.
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("Claude cannot revise an artifact with %s, which is not a regular file.", shown(p))
 		}
 		data, err := root.ReadFile(p)
 		if err != nil {

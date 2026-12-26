@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -220,6 +221,29 @@ func TestReviseRefuses(t *testing.T) {
 	f.answer("=== file: index.md ===\n# T\n=== end ===\n")
 	if err := revise(strings.Repeat("a", maxSourceBytes)); err != nil {
 		t.Errorf("at the cap: %v", err)
+	}
+}
+
+// A file that is not regular would be left out of the next version unnoticed.
+func TestReviseRefusesNonRegular(t *testing.T) {
+	f := newFake(t)
+	f.answer("=== file: index.html ===\nx\n=== end ===\n")
+	for name, put := range map[string]func(path string) error{
+		"symlink": func(path string) error { return os.Symlink("index.html", path) },
+		"fifo":    func(path string) error { return syscall.Mkfifo(path, 0o600) },
+	} {
+		dir := t.TempDir()
+		write(t, filepath.Join(dir, "index.html"), "<p>old</p>")
+		if err := put(filepath.Join(dir, "odd.js")); err != nil {
+			t.Fatal(err)
+		}
+		_, err := f.agent().Revise(context.Background(), dir, Request{Text: "x"})
+		if err == nil || !strings.Contains(err.Error(), `"odd.js"`) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if f.read("prompt") != "" {
+		t.Error("claude was run")
 	}
 }
 
