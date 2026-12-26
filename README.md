@@ -19,6 +19,14 @@ Artifacts is a native desktop application for collecting, previewing, organizing
   <a href="#development">Development</a>
 </p>
 
+<p align="center">
+  <img src="docs/assets/artifacts-library.webp" alt="Artifacts library interface in dark mode" width="1440" />
+</p>
+
+<p align="center">
+  <em>Interface preview rendered from the app's React UI with sample data.</em>
+</p>
+
 > **Project status:** early development (`0.1.0`). The application is already structured around a security-conscious artifact viewer, but the repository is not yet a standalone buildable workspace; see [Development](#development).
 
 ## Highlights
