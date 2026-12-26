@@ -4,6 +4,7 @@ go 1.27.4
 
 require (
 	devtools/core v0.0.0-00010101000000-000000000000
+	github.com/ebitengine/purego v0.11.1
 	github.com/egoist/mygo v0.11.1
 	golang.org/x/text v0.43.0
 )
@@ -12,7 +13,6 @@ require (
 	github.com/ProtonMail/go-crypto v1.4.1 // indirect
 	github.com/cloudflare/circl v1.6.2 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
-	github.com/ebitengine/purego v0.11.1 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/klauspost/compress v1.18.6 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect

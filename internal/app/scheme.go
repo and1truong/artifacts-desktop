@@ -4,11 +4,14 @@ package app
 // (docs/plan/04-security.md R1). core/artifactfs serves it; this wrapper adds
 // the Content-Security-Policy that keeps an artifact with the network off from
 // sending anything anywhere (docs/artifacts/00-overview.md §6), and tells the
-// app's pages of the pages asked for, for their navigation tree (§10).
+// app's pages of the pages asked for, for their navigation tree (§10). Without
+// the lock of the web views (weblock.go) an artifact with the network off is
+// refused, as its policy does not hold all of it back.
 
 import (
 	"context"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"path/filepath"
@@ -30,6 +33,10 @@ const offlinePolicy = "default-src 'none'; script-src <o> 'unsafe-inline' 'unsaf
 // thumbnailSandbox is added to the policy of the pages that are captured for
 // their pictures: no popup, form, dialog, download or move of the window.
 const thumbnailSandbox = "; sandbox allow-scripts allow-same-origin"
+
+// unlockedText is shown in place of an artifact that is refused for want of the
+// lock of the web views.
+const unlockedText = "This artifact has the network off, and the web view could not be locked down, so it is not shown.\n"
 
 // artifactHost is the form of what OriginKey.Host returns. A host goes into a
 // header only in this form: a URL may hold ";", which would add to the policy.
@@ -82,8 +89,10 @@ func documentRequest(r *http.Request) bool {
 // Every response has the policy of §6 unless the lookup of the record that is
 // served said the network is on. What needs no record (the vendor bundle,
 // which belongs to no one artifact, and every refusal) therefore has it too.
-func SchemeHandler(holder *Holder) http.Handler {
-	return schemeHandler(runtime.GOOS, holder, func(page ArtifactPage) {
+// While locked says no, what is under /a/ and would have that policy is
+// answered 503 instead.
+func SchemeHandler(holder *Holder, locked func() bool) http.Handler {
+	return schemeHandler(runtime.GOOS, holder, locked, func(page ArtifactPage) {
 		if err := ArtifactPageLoaded.Broadcast(page); err != nil {
 			log.Printf("telling the windows of a page: %v", err)
 		}
@@ -91,7 +100,7 @@ func SchemeHandler(holder *Holder) http.Handler {
 }
 
 // loaded is told of every page of an artifact served to a document request.
-func schemeHandler(goos string, holder *Holder, loaded func(ArtifactPage)) http.Handler {
+func schemeHandler(goos string, holder *Holder, locked func() bool, loaded func(ArtifactPage)) http.Handler {
 	files := artifactfs.Handler(holder.artifactSource)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		network, thumbnail := new(bool), new(bool)
@@ -101,9 +110,10 @@ func schemeHandler(goos string, holder *Holder, loaded func(ArtifactPage)) http.
 		// or without the policy, whatever the switch says now.
 		req.Header.Del("If-Modified-Since")
 		req.Header.Del("If-None-Match")
-		out := &policyWriter{ResponseWriter: w, policy: offlinePolicyFor(goos, r.URL.Host), network: network, thumbnail: thumbnail}
+		out := &policyWriter{ResponseWriter: w, policy: offlinePolicyFor(goos, r.URL.Host), network: network, thumbnail: thumbnail,
+			locked: locked, artifact: strings.HasPrefix(r.URL.Path, "/a/"), head: r.Method == http.MethodHead}
 		files.ServeHTTP(out, req)
-		out.apply() // for a response with nothing written
+		out.finish() // for a response with nothing written
 		if out.status == http.StatusOK && !*thumbnail && documentRequest(r) && strings.HasPrefix(r.URL.Path, "/a/") {
 			loaded(ArtifactPage{Host: r.URL.Host, Path: r.URL.Path})
 		}
@@ -118,8 +128,14 @@ type policyWriter struct {
 	network *bool
 	// thumbnail is whether the sandbox of a capture is added.
 	thumbnail *bool
-	applied   bool
-	status    int
+	// locked, artifact (the path is under /a/) and head decide and shape the
+	// refusal of refuse.
+	locked         func() bool
+	artifact, head bool
+	applied        bool
+	// refused swallows what the handler goes on to write.
+	refused bool
+	status  int
 }
 
 func (w *policyWriter) apply() {
@@ -135,14 +151,47 @@ func (w *policyWriter) apply() {
 	}
 }
 
-func (w *policyWriter) WriteHeader(status int) {
+// finish settles, once, as the first of the header and the body is written,
+// whether the response goes out with its policy or is refused.
+func (w *policyWriter) finish() {
+	if !w.applied && w.artifact && !*w.network && !w.locked() {
+		w.refuse()
+	}
 	w.apply()
+}
+
+func (w *policyWriter) refuse() {
+	w.applied, w.refused = true, true
+	h := w.Header()
+	for _, name := range []string{"Content-Length", "Content-Range", "Accept-Ranges", "Last-Modified"} {
+		h.Del(name)
+	}
+	h.Set("Content-Type", "text/plain; charset=utf-8")
+	h.Set("Content-Security-Policy", "default-src 'none'")
+	h.Set("Cache-Control", "no-store")
+	w.status = http.StatusServiceUnavailable
+	w.ResponseWriter.WriteHeader(w.status)
+	if !w.head {
+		if _, err := io.WriteString(w.ResponseWriter, unlockedText); err != nil {
+			log.Printf("refusing an artifact: %v", err)
+		}
+	}
+}
+
+func (w *policyWriter) WriteHeader(status int) {
+	w.finish()
+	if w.refused {
+		return
+	}
 	w.status = status
 	w.ResponseWriter.WriteHeader(status)
 }
 
 func (w *policyWriter) Write(data []byte) (int, error) {
-	w.apply()
+	w.finish()
+	if w.refused {
+		return len(data), nil
+	}
 	return w.ResponseWriter.Write(data)
 }
 

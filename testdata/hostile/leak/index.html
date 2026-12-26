@@ -1,0 +1,64 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Leak probes</title>
+<p>Synthetic hostile artifact of TestNetworkOffLeaks.</p>
+<!-- env.js is written by the test: the host of the capture, and the first port
+     of each place the page runs in. -->
+<script src="env.js"></script>
+<script>
+// With the network off, try the ways out that no content security policy
+// covers, each to a port of its own on 192.0.2.1 (TEST-NET-1, where nothing
+// answers): the test watches the system for them. The offsets are those of
+// leakVectors in e2e/leak_test.go.
+addEventListener("load", async () => {
+  const env = globalThis.ccvLeak;
+  const place = location.host === env.thumbHost ? "capture" : window !== window.top ? "frame" : "window";
+  const port = (offset) => env.ports[place] + offset;
+  const address = (offset) => `https://192.0.2.1:${port(offset)}/x`;
+  const report = (name, value) =>
+    fetch(`__probe/${place}-${name}/${encodeURIComponent(value)}`, { cache: "no-store" }).catch(() => {});
+  const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+  const errors = [];
+  const attempt = async (name, run) => {
+    try {
+      await run();
+    } catch (error) {
+      errors.push(`${name}:${error.name}`);
+    }
+  };
+
+  await report("rtc", typeof RTCPeerConnection);
+
+  await attempt("preconnect", () => {
+    const link = document.createElement("link");
+    link.rel = "preconnect";
+    link.href = `https://192.0.2.1:${port(3)}`;
+    document.head.append(link);
+  });
+  // Kept, so that the sockets stay for as long as the page does.
+  globalThis.ccvPeers = [];
+  const peer = async (server) => {
+    const connection = new RTCPeerConnection({ iceServers: [server] });
+    globalThis.ccvPeers.push(connection);
+    connection.createDataChannel("probe");
+    await connection.setLocalDescription(await connection.createOffer());
+  };
+  await attempt("stun", () => peer({ urls: `stun:192.0.2.1:${port(4)}` }));
+  await attempt("turn", () => peer({ urls: `turn:192.0.2.1:${port(5)}`, username: "probe", credential: "probe" }));
+
+  const click = (offset, set) => {
+    const link = document.createElement("a");
+    link.href = address(offset);
+    set(link);
+    document.body.append(link);
+    link.click();
+  };
+  await attempt("click", () => click(0, () => {}));
+  await pause(400);
+  await attempt("blank", () => click(1, (link) => (link.target = "_blank")));
+  await pause(400);
+  await attempt("download", () => click(2, (link) => (link.download = "probe.txt")));
+  await pause(400);
+  await report("done", errors.join(" ") || "ok");
+});
+</script>

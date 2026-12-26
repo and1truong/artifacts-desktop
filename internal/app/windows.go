@@ -37,6 +37,8 @@ type Windows struct {
 	// of the one under way (thumbwindow.go).
 	thumbs    *thumbnails
 	capturing atomic.Pointer[mygo.Window]
+	// lock is that of the web views of the windows (weblock.go).
+	lock webLock
 	// all lists the windows there are, mygo.Windows in the app.
 	all func() []*mygo.Window
 
@@ -107,7 +109,7 @@ func (ws *Windows) Open(route string) error {
 	if err := appcore.CheckRoute(route); err != nil {
 		return err
 	}
-	w := mygo.NewWindow(ws.options())
+	w := ws.newWindow(ws.options())
 	page := w.Page()
 	page.OnWillNavigate(guardNavigation(runtime.GOOS))
 	// Each window has its own gates: what it was asked is no other's business.

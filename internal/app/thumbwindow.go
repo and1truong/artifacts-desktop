@@ -3,7 +3,8 @@ package app
 // The hidden window that renders a page for its picture (slice T1,
 // docs/plan/04-security.md R1, R5, R11). The page runs unasked, so it gets less
 // than any other: a host and a storage of its own, the network off and a
-// sandbox in its policy (scheme.go), no bridge (Untrusted), no navigation,
+// sandbox in its policy (scheme.go), a locked web view (weblock.go) with a
+// dead proxy, no bridge (Untrusted), no navigation,
 // popup, download, permission or sound. One window per capture, destroyed with
 // it, so nothing of one page runs on into the next or keeps the app running.
 
@@ -28,13 +29,10 @@ const (
 )
 
 // thumbnailPreload runs in every frame before the page. A hidden window gets no
-// animation frame (spike K7), so timers stand in. WebRTC, which no policy
-// covers, is taken away.
+// animation frame (spike K7), so timers stand in.
 const thumbnailPreload = `(() => {
 	window.requestAnimationFrame = (run) => setTimeout(() => run(performance.now()), 16);
 	window.cancelAnimationFrame = (id) => clearTimeout(id);
-	delete window.RTCPeerConnection;
-	delete window.webkitRTCPeerConnection;
 })();`
 
 // readyScript waits until the page has drawn itself: a TSX page says so, then
@@ -89,12 +87,20 @@ func (ws *Windows) captureWindow(ctx context.Context, url string, tsx bool) ([]b
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	w := mygo.NewWindow(thumbnailOptions())
+	w := ws.newWindow(thumbnailOptions())
 	ws.holdCapture(w)
 	defer func() {
 		ws.capturing.Store(nil)
 		w.Destroy()
 	}()
+	// The page runs unasked: not at all without the lock, and behind a proxy
+	// that leads nowhere.
+	if !ws.lock.held() {
+		return nil, errors.New("the web views are not locked down")
+	}
+	if err := proxyNowhere(w); err != nil {
+		return nil, err
+	}
 	page := w.Page()
 	page.SetAudioMuted(true)
 	page.OnPageTitleUpdated(keepTitle)

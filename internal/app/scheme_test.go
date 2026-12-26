@@ -63,6 +63,10 @@ func get(h http.Handler, method, url string, headers ...string) *httptest.Respon
 
 const csp = "Content-Security-Policy"
 
+// locked and unlocked stand for the lock of the web views.
+func locked() bool   { return true }
+func unlocked() bool { return false }
+
 // The policy is that of 00-overview §6, word for word.
 func TestOfflinePolicyIsThatOfTheDesign(t *testing.T) {
 	doc, err := os.ReadFile("../../../docs/artifacts/00-overview.md")
@@ -96,7 +100,7 @@ func TestSchemePolicyFollowsTheSwitch(t *testing.T) {
 	} {
 		t.Run(kind.name, func(t *testing.T) {
 			holder, d := testDeps(t)
-			h := schemeHandler("darwin", holder, func(ArtifactPage) {})
+			h := schemeHandler("darwin", holder, locked, func(ArtifactPage) {})
 			a := create(t, d, library.AuthorCLI, kind.name, kind.content)
 			origin := ArtifactOrigin("darwin", d.Key(), a.ID)
 			base := ArtifactURL("darwin", d.Key(), a.ID)
@@ -151,7 +155,7 @@ func TestSchemePolicyFollowsTheSwitch(t *testing.T) {
 func TestSchemeServesTheCurrentVersion(t *testing.T) {
 	ctx := context.Background()
 	holder, d := testDeps(t)
-	h := schemeHandler("darwin", holder, func(ArtifactPage) {})
+	h := schemeHandler("darwin", holder, locked, func(ArtifactPage) {})
 	a := create(t, d, library.AuthorUser, "page.html", "one")
 	other := create(t, d, library.AuthorUser, "page.html", "other")
 	base := ArtifactURL("darwin", d.Key(), a.ID)
@@ -189,7 +193,7 @@ func TestSchemeServesTheCurrentVersion(t *testing.T) {
 func TestSchemeTellsOfDocuments(t *testing.T) {
 	holder, d := testDeps(t)
 	var told []ArtifactPage
-	h := schemeHandler("darwin", holder, func(p ArtifactPage) { told = append(told, p) })
+	h := schemeHandler("darwin", holder, locked, func(p ArtifactPage) { told = append(told, p) })
 	a := create(t, d, library.AuthorUser, "page.html", "<p>x</p>")
 	base := ArtifactURL("darwin", d.Key(), a.ID)
 	document := []string{"Accept", "text/html,application/xhtml+xml,*/*;q=0.8", "Upgrade-Insecure-Requests", "1"}
@@ -223,7 +227,7 @@ func TestSchemeTellsOfDocuments(t *testing.T) {
 }
 
 func TestSchemeBeforeStartup(t *testing.T) {
-	w := get(SchemeHandler(&Holder{}), "GET", ArtifactURL("darwin", testKey, "demo"))
+	w := get(SchemeHandler(&Holder{}, locked), "GET", ArtifactURL("darwin", testKey, "demo"))
 	if w.Code != 503 || w.Header().Get(csp) == "" {
 		t.Errorf("%d, %q", w.Code, w.Header().Get(csp))
 	}
@@ -239,7 +243,7 @@ func TestSchemeServesHistoryOnItsOwnHost(t *testing.T) {
 	if err != nil || !a.Network {
 		t.Fatalf("%+v: %v", a, err)
 	}
-	h := SchemeHandler(holder)
+	h := SchemeHandler(holder, locked)
 	address := func(name, id string) string { return "artifact://" + d.Key().Host(name) + "/a/" + id + "/" }
 
 	current := get(h, http.MethodGet, address(a.ID, a.ID))
@@ -259,4 +263,54 @@ func TestSchemeServesHistoryOnItsOwnHost(t *testing.T) {
 			t.Errorf("%s: %d", url, got.Code)
 		}
 	}
+}
+
+// Without the lock of the web views an artifact with the network off is not
+// served: on its own host, on that of a history preview and of a capture.
+func TestSchemeRefusesOfflineWhenUnlocked(t *testing.T) {
+	ctx := context.Background()
+	holder, d := testDeps(t)
+	var told []ArtifactPage
+	h := schemeHandler("darwin", holder, unlocked, func(p ArtifactPage) { told = append(told, p) })
+	a := create(t, d, library.AuthorCLI, "page.html", "<p>secret</p>")
+	base := ArtifactURL("darwin", d.Key(), a.ID)
+	history := historyURL("darwin", d.Key(), a.ID, 1)
+	capture := thumbnailURL("darwin", d.Key(), a.ID)
+	document := []string{"Accept", "text/html,*/*", "Upgrade-Insecure-Requests", "1"}
+	refusal := func(url, method string, headers ...string) {
+		t.Helper()
+		w := get(h, method, url, headers...)
+		body := unlockedText
+		if method == http.MethodHead {
+			body = ""
+		}
+		if w.Code != 503 || w.Header().Get(csp) != "default-src 'none'" || w.Body.String() != body ||
+			w.Header().Get("Content-Length") != "" || w.Header().Get("Content-Range") != "" {
+			t.Errorf("%s %s: %d, %v, %q", method, url, w.Code, w.Header(), w.Body)
+		}
+	}
+	for _, url := range []string{base, history, capture} {
+		refusal(url, "GET", document...)
+		refusal(url, "HEAD")
+		refusal(url, "GET", "Range", "bytes=0-3")
+		refusal(url+"missing.js", "GET")
+	}
+	if told != nil {
+		t.Errorf("told of %+v", told)
+	}
+	// The vendor bundle is of no artifact.
+	vendor := ArtifactOrigin("darwin", d.Key(), a.ID) + "/_vendor/" + d.Vendor.Hash + "/manifest.json"
+	if w := get(h, "GET", vendor); w.Code != 200 {
+		t.Errorf("vendor: %d", w.Code)
+	}
+	// With the network on the artifact runs all the same; its history preview
+	// and its capture, which never have it, do not.
+	if _, err := d.Library.SetNetwork(ctx, a.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if w := get(h, "GET", base); w.Code != 200 || w.Body.String() != "<p>secret</p>" {
+		t.Errorf("on: %d, %q", w.Code, w.Body)
+	}
+	refusal(history, "GET")
+	refusal(capture, "GET")
 }

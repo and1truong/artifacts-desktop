@@ -76,7 +76,7 @@ func TestSchemeRegistrationDetected(t *testing.T) {
 }
 
 func TestSchemeIsArtifact(t *testing.T) {
-	if err := registerArtifactScheme(&app.Holder{}); err != nil {
+	if err := registerArtifactScheme(&app.Holder{}, func() bool { return true }); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { mygo.Protocol.Unhandle("artifact") })

@@ -288,7 +288,7 @@ func TestHistoryService(t *testing.T) {
 		t.Fatalf("%q, %q, %v", preview, current, err)
 	}
 	// The scheme answers that address with the old version and the policy.
-	if w := get(SchemeHandler(holder), "GET", preview); w.Body.String() != "# one" || w.Header().Get(csp) == "" {
+	if w := get(SchemeHandler(holder, locked), "GET", preview); w.Body.String() != "# one" || w.Header().Get(csp) == "" {
 		t.Errorf("preview: %d %q %q", w.Code, w.Body, w.Header().Get(csp))
 	}
 	for _, bad := range []struct {

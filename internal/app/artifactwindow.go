@@ -212,7 +212,7 @@ func (ws *Windows) newArtifactWindow(key artifactfs.OriginKey, id, title, file s
 	if !AllowArtifactNavigation(runtime.GOOS, key, id, target) {
 		return nil, artifacts.ErrBadPath
 	}
-	w := mygo.NewWindow(ws.artifactOptions(title))
+	w := ws.newWindow(ws.artifactOptions(title))
 	w.OnClosed(ws.windowClosed)
 	page := w.Page()
 	page.OnPageTitleUpdated(keepTitle)

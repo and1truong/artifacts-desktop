@@ -49,7 +49,7 @@ func main() {
 	}
 
 	// Before any window is created. It answers 503 until startup is done.
-	if err := registerArtifactScheme(&state.deps); err != nil {
+	if err := registerArtifactScheme(&state.deps, windows.WebViewsLocked); err != nil {
 		log.Fatal(err)
 	}
 
@@ -92,8 +92,8 @@ func main() {
 // registerArtifactScheme serves the files of artifacts. It must stay the only
 // mygo.Protocol.Handle call: MyGo trusts a top-level page of every handled
 // scheme (docs/plan/04-security.md R1). It does no I/O.
-func registerArtifactScheme(holder *app.Holder) error {
-	return mygo.Protocol.Handle(artifactfs.Scheme, app.SchemeHandler(holder))
+func registerArtifactScheme(holder *app.Holder, locked func() bool) error {
+	return mygo.Protocol.Handle(artifactfs.Scheme, app.SchemeHandler(holder, locked))
 }
 
 // isolatePaths moves the directories MyGo itself writes to (window state, logs,

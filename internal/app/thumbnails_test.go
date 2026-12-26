@@ -309,7 +309,7 @@ func TestSchemeServesCapturesSandboxed(t *testing.T) {
 	holder := &Holder{}
 	holder.Publish(d)
 	var told []ArtifactPage
-	h := schemeHandler("darwin", holder, func(p ArtifactPage) { told = append(told, p) })
+	h := schemeHandler("darwin", holder, locked, func(p ArtifactPage) { told = append(told, p) })
 	a := create(t, d, library.AuthorUser, "page.html", "<p>one</p>")
 	if !a.Network {
 		t.Fatal("the control needs the network on")
