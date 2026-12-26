@@ -39,6 +39,9 @@ const (
 	// thumbnailSettle is the pause before the capture, for what draws itself
 	// after it is ready (Recharts animates for 1.5 s).
 	thumbnailSettle = 1600 * time.Millisecond
+	// thumbnailAttempts is how often the capture of one version may fail in a
+	// run of the app before it is given up.
+	thumbnailAttempts = 3
 	// maxCaptureSide bounds what is decoded.
 	maxCaptureSide = 8192
 )
@@ -85,15 +88,16 @@ type thumbnails struct {
 	queue []thumbnailJob
 	// waiting are the jobs of queue and the one under way, by key.
 	waiting map[string]bool
-	// failed are the captures that did not work, not tried again in this run.
-	failed  map[string]bool
+	// failed counts, by key, the captures that did not work. At
+	// thumbnailAttempts the version is not tried again in this run.
+	failed  map[string]int
 	working bool
 	cancel  context.CancelFunc // of the capture under way
 	stopped bool
 }
 
 func newThumbnails(capture func(context.Context, string, bool) ([]byte, error), made func(ThumbnailInfo)) *thumbnails {
-	return &thumbnails{capture: capture, made: made, write: writeThumbnail, limit: thumbnailLimit, waiting: map[string]bool{}, failed: map[string]bool{}}
+	return &thumbnails{capture: capture, made: made, write: writeThumbnail, limit: thumbnailLimit, waiting: map[string]bool{}, failed: map[string]int{}}
 }
 
 func thumbnailFile(lib *library.Library, id string, n int) string {
@@ -101,8 +105,8 @@ func thumbnailFile(lib *library.Library, id string, n int) string {
 }
 
 // get returns the picture of the current version of the artifact id as a data:
-// URL. Without one it returns "" and, unless it failed before, sets one to be
-// made, which ThumbnailMade then tells of.
+// URL. Without one it returns "" and, unless it failed too often, sets one to
+// be made, which ThumbnailMade then tells of.
 func (t *thumbnails) get(ctx context.Context, d *Deps, id string) (string, error) {
 	if !artifactfs.ValidID(id) {
 		return "", artifacts.ErrBadID
@@ -125,7 +129,7 @@ func (t *thumbnails) get(ctx context.Context, d *Deps, id string) (string, error
 	job := thumbnailJob{deps: d, id: id, version: a.Version, tsx: a.Kind == artifacts.KindTSX}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if key := job.key(); !t.stopped && !t.waiting[key] && !t.failed[key] {
+	if key := job.key(); !t.stopped && !t.waiting[key] && t.failed[key] < thumbnailAttempts {
 		t.waiting[key] = true
 		t.queue = append(t.queue, job)
 		if !t.working {
@@ -159,7 +163,7 @@ func (t *thumbnails) work() {
 		t.mu.Lock()
 		delete(t.waiting, job.key())
 		if err != nil && !canceled {
-			t.failed[job.key()] = true
+			t.failed[job.key()]++
 		}
 		t.mu.Unlock()
 		if err != nil && !canceled {

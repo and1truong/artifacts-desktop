@@ -134,7 +134,8 @@ func TestThumbnailIsMadeOncePerVersion(t *testing.T) {
 	}
 }
 
-func TestThumbnailFailureIsNotTriedAgain(t *testing.T) {
+// A page that hangs is not captured again for ever.
+func TestThumbnailFailureIsTriedOnlySoOften(t *testing.T) {
 	ctx := context.Background()
 	_, d := testDeps(t)
 	a := create(t, d, library.AuthorUser, "page.html", "<p>one</p>")
@@ -145,13 +146,40 @@ func TestThumbnailFailureIsNotTriedAgain(t *testing.T) {
 		return nil, ctx.Err()
 	})
 	q.limit = 20 * time.Millisecond
-	for range 2 {
+	for range thumbnailAttempts + 2 {
 		if got, err := q.get(ctx, d, a.ID); got != "" || err != nil {
 			t.Fatalf("%q, %v", got, err)
 		}
 		idle(t, q)
 	}
+	if calls.Load() != thumbnailAttempts || len(made) != 0 {
+		t.Errorf("captured %d times, made %d", calls.Load(), len(made))
+	}
+}
+
+// One failure, say on a busy machine, does not cost the picture until the app
+// starts again.
+func TestThumbnailFailureIsTriedAgain(t *testing.T) {
+	ctx := context.Background()
+	_, d := testDeps(t)
+	a := create(t, d, library.AuthorUser, "page.html", "<p>one</p>")
+	picture := pngOf(t, 4, 4, func(int, int) color.RGBA { return color.RGBA{A: 255} })
+	var calls atomic.Int32
+	q, made := fakeThumbnails(func(context.Context, string, bool) ([]byte, error) {
+		if calls.Add(1) == 1 {
+			return nil, context.DeadlineExceeded
+		}
+		return picture, nil
+	})
+	q.get(ctx, d, a.ID)
+	idle(t, q)
+	// Not on its own: only when asked again.
 	if calls.Load() != 1 || len(made) != 0 {
+		t.Fatalf("captured %d times, made %d", calls.Load(), len(made))
+	}
+	q.get(ctx, d, a.ID)
+	idle(t, q)
+	if calls.Load() != 2 || len(made) != 1 {
 		t.Errorf("captured %d times, made %d", calls.Load(), len(made))
 	}
 }
