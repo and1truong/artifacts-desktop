@@ -190,7 +190,8 @@ func Prepare(dataDir string) (string, error) {
 
 // Submit queues a request with a copy, by the import rules of the app, of the
 // file, folder or zip at path. It returns the request id and what the copy left
-// out. Version of req is set here.
+// out. Version of req is set here. A path in the data directory, or of a folder
+// that holds it, is refused.
 func Submit(ctx context.Context, dataDir string, req Request, path string) (id string, notes []string, err error) {
 	req.Version = formatVersion
 	if err := req.check(); err != nil {
@@ -209,6 +210,9 @@ func Submit(ctx context.Context, dataDir string, req Request, path string) (id s
 	dir, err := Prepare(dataDir)
 	if err != nil {
 		return "", nil, err
+	}
+	if within(path, dataDir) || within(dataDir, path) {
+		return "", nil, fmt.Errorf("%s is or holds the data of Artifacts and cannot be imported", path)
 	}
 	if id, err = newID(time.Now()); err != nil {
 		return "", nil, err
@@ -255,6 +259,29 @@ func Submit(ctx context.Context, dataDir string, req Request, path string) (id s
 		return "", nil, err
 	}
 	return id, content.Notes, nil
+}
+
+// within reports that path is dir or below it. Symlinks are resolved and files
+// compared by identity, so another spelling of a name does not get past. It is
+// false for what cannot be read, which the copy then reports.
+func within(path, dir string) bool {
+	want, err := os.Stat(dir)
+	if err != nil {
+		return false
+	}
+	if path, err = filepath.EvalSymlinks(path); err != nil {
+		return false
+	}
+	for {
+		if info, err := os.Stat(path); err == nil && os.SameFile(info, want) {
+			return true
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return false
+		}
+		path = parent
+	}
 }
 
 // TakeResult returns the result of a request, if there is one yet, and removes

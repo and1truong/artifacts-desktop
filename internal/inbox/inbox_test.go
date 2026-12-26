@@ -202,6 +202,33 @@ func TestSubmitRefused(t *testing.T) {
 	}
 }
 
+// The data of the app is not imported: not what is in it, and not a folder that
+// holds it, which would copy the database into an artifact.
+func TestSubmitDataDir(t *testing.T) {
+	ctx := context.Background()
+	outer := t.TempDir()
+	write(t, filepath.Join(outer, "index.html"), "x")
+	dir := filepath.Join(outer, "data")
+	lib, err := library.Open(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { lib.Close() })
+	inside := filepath.Dir(write(t, filepath.Join(dir, "items", "a", "index.html"), "x"))
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(inside, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{outer, dir, inside, filepath.Join(inside, "index.html"), link} {
+		if _, _, err := Submit(ctx, dir, Request{Op: OpAdd}, path); err == nil {
+			t.Errorf("%s: accepted", path)
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "inbox", "*")); len(left) != 0 {
+		t.Errorf("left in the inbox: %v", left)
+	}
+}
+
 // What did not come from Submit as it is now is refused and removed, and leaves
 // the library as it was.
 func TestApplyRefused(t *testing.T) {
