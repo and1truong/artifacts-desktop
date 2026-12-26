@@ -3,7 +3,9 @@ package app
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/png"
@@ -54,6 +56,29 @@ func TestDownscaleAverages(t *testing.T) {
 	}
 	if _, err := downscale([]byte("no picture"), 640); err == nil {
 		t.Error("not a PNG was accepted")
+	}
+}
+
+// A capture far over the size of the window is refused from its header, before
+// memory is set aside for its pixels.
+func TestDownscaleRefusesByArea(t *testing.T) {
+	// The signature and IHDR of a PNG of w by h, and no pixels.
+	header := func(w, h int) []byte {
+		data := pngOf(t, 1, 1, func(int, int) color.RGBA { return color.RGBA{A: 255} })[:33]
+		binary.BigEndian.PutUint32(data[16:], uint32(w))
+		binary.BigEndian.PutUint32(data[20:], uint32(h))
+		binary.BigEndian.PutUint32(data[29:], crc32.ChecksumIEEE(data[12:29]))
+		return data
+	}
+	for _, size := range [][2]int{{8192, 8192}, {4*pageWidth + 1, 4 * pageHeight}} {
+		if _, err := downscale(header(size[0], size[1]), 640); !errors.Is(err, errCaptureSize) {
+			t.Errorf("%v: %v", size, err)
+		}
+	}
+	// The window at four device pixels to one is within bounds: it gets as far
+	// as the pixels, which are not there.
+	if _, err := downscale(header(4*pageWidth, 4*pageHeight), 640); err == nil || errors.Is(err, errCaptureSize) {
+		t.Errorf("the window at scale 4: %v", err)
 	}
 }
 

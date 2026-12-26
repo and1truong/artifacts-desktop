@@ -42,9 +42,13 @@ const (
 	// thumbnailAttempts is how often the capture of one version may fail in a
 	// run of the app before it is given up.
 	thumbnailAttempts = 3
-	// maxCaptureSide bounds what is decoded.
-	maxCaptureSide = 8192
+	// maxCaptureSide and maxCapturePixels bound what is decoded. The pixels are
+	// those of the window at four device pixels to one, about 65 MB.
+	maxCaptureSide   = 8192
+	maxCapturePixels = 4 * pageWidth * 4 * pageHeight
 )
+
+var errCaptureSize = errors.New("the capture has a size out of bounds")
 
 // ThumbnailInfo names the version of an artifact a picture was made of.
 type ThumbnailInfo struct {
@@ -285,8 +289,9 @@ func downscale(data []byte, width int) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if config.Width < 1 || config.Height < 1 || config.Width > maxCaptureSide || config.Height > maxCaptureSide {
-		return nil, errors.New("the capture has a size out of bounds")
+	if config.Width < 1 || config.Height < 1 || config.Width > maxCaptureSide || config.Height > maxCaptureSide ||
+		config.Width*config.Height > maxCapturePixels {
+		return nil, errCaptureSize
 	}
 	decoded, err := png.Decode(bytes.NewReader(data))
 	if err != nil {
