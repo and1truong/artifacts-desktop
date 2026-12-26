@@ -35,6 +35,26 @@ interface Chosen {
   inspection: ArtifactInspection;
 }
 
+/** Cancel of the create form; upload is the one under way, or null. */
+export function CancelButton({ upload, onLeave }: { upload: { current: AbortController | null }; onLeave: () => void }) {
+  return (
+    <button
+      type="button"
+      className="button"
+      onClick={() => {
+        // Leaving does not end an upload: the app has to be told.
+        if (upload.current) {
+          upload.current.abort();
+          void Artifacts.cancelCreate();
+        }
+        onLeave();
+      }}
+    >
+      Cancel
+    </button>
+  );
+}
+
 /** folder is the one the artifact goes into, 0 for none. */
 export function CreatePage({ folder }: { folder: number }) {
   const { router } = useApp();
@@ -246,20 +266,7 @@ export function CreatePage({ folder }: { folder: number }) {
         </div>
         <div className="create-foot">
           <span className="muted">{hint}</span>
-          <button
-            type="button"
-            className="button"
-            onClick={() => {
-              // Leaving does not end an upload: the app has to be told.
-              if (upload.current) {
-                upload.current.abort();
-                void Artifacts.cancelCreate();
-              }
-              router.navigate(listPath([], target));
-            }}
-          >
-            Cancel
-          </button>
+          <CancelButton upload={upload} onLeave={() => router.navigate(listPath([], target))} />
           <button type="submit" className="button button-primary" disabled={hint !== "" || uploading} onMouseDown={keepFocus}>
             {uploading ? "Uploading…" : "Create artifact"}
           </button>
