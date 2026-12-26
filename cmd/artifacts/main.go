@@ -336,6 +336,9 @@ func (c cli) get(ctx context.Context, args []string) error {
 	if err := copyFiles(lib.VersionDir(a.ID, a.Version), *out); err != nil {
 		return err
 	}
+	if a.DeletedAt != 0 {
+		fmt.Fprintf(c.stderr, "artifacts get: warning: %s is in the Trash\n", a.ID)
+	}
 	fmt.Fprintf(c.stdout, "%s version %d written to %s\n", a.ID, a.Version, *out)
 	return nil
 }

@@ -184,6 +184,39 @@ func TestAddReviseListGet(t *testing.T) {
 	}
 }
 
+// get still exports an artifact in Trash, and says that it is there.
+func TestGetTrashed(t *testing.T) {
+	c := newCLI(t)
+	c.app(t)
+	c.grace = time.Hour
+	source := write(t, filepath.Join(t.TempDir(), "a.md"), "# A")
+	if code := c.do("add", source); code != 0 {
+		t.Fatalf("add: exit %d: %s", code, c.stderr.String())
+	}
+	out := filepath.Join(t.TempDir(), "in-use")
+	if code := c.do("get", "a", "--out", out); code != 0 || c.stderr.String() != "" {
+		t.Fatalf("get: exit %d: %s", code, c.stderr.String())
+	}
+	lib, err := library.Open(context.Background(), c.data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lib.Close()
+	if _, err := lib.Trash(context.Background(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	out = filepath.Join(t.TempDir(), "trashed")
+	if code := c.do("get", "a", "--out", out); code != 0 {
+		t.Fatalf("get from Trash: exit %d: %s", code, c.stderr.String())
+	}
+	if got := c.stderr.String(); got != "artifacts get: warning: a is in the Trash\n" {
+		t.Errorf("stderr %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(out, "index.md")); err != nil {
+		t.Error(err)
+	}
+}
+
 // Without an app the request stays queued. The app is launched once, except
 // with --no-launch or under ART_DATA_DIR.
 func TestQueued(t *testing.T) {
