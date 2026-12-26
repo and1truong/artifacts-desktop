@@ -19,7 +19,9 @@ import (
 var lockedFeatures = []string{"LinkPreconnect", "PeerConnectionEnabled"}
 
 // The proxy of the web view of a capture: the discard port of this machine,
-// where nothing listens, and only root could.
+// where nothing listens by default. That is no guarantee: macOS lets any user
+// listen on 0.0.0.0:9, and a program of this machine that does is given what a
+// capture fetches, and could pass it on.
 const (
 	deadProxyHost = "127.0.0.1"
 	deadProxyPort = "9"
