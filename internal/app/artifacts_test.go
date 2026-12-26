@@ -361,3 +361,38 @@ func TestSearchReturnsEveryHit(t *testing.T) {
 		t.Errorf("%d of %d, %v", len(ids), total, err)
 	}
 }
+
+// Neither is what the user chooses or drops imported when it is in the data of
+// the app or holds it: an artifact would hold the database, and its script
+// could send that away.
+func TestImportRefusesTheDataOfTheApp(t *testing.T) {
+	ctx := context.Background()
+	holder, d := testDeps(t)
+	ws, _ := fakeWindows()
+	service := NewArtifacts(holder, ws)
+	data := filepath.Dir(d.Library.ItemsDir())
+	outer := filepath.Dir(data)
+	if err := os.WriteFile(filepath.Join(outer, "index.html"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := create(t, d, library.AuthorUser, "page.html", "x")
+	inside := d.Library.VersionDir(a.ID, 1)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(outer, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{outer, data, inside, filepath.Join(inside, "index.html"), link} {
+		paths := []string{path}
+		ws.fileDropped(&mygo.FileDropEvent{Paths: paths})
+		_, inspect := service.Inspect(ctx, paths)
+		_, made := service.Create(ctx, artifacts.ArtifactCreate{Paths: paths}, 0)
+		for _, err := range []error{inspect, made} {
+			if err == nil || !strings.Contains(err.Error(), "the data of Artifacts") {
+				t.Errorf("%s: %v", path, err)
+			}
+		}
+	}
+	if list, err := d.Library.List(ctx); err != nil || len(list) != 1 {
+		t.Errorf("%d artifacts, %v", len(list), err)
+	}
+}

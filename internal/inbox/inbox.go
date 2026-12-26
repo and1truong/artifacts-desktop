@@ -190,8 +190,7 @@ func Prepare(dataDir string) (string, error) {
 
 // Submit queues a request with a copy, by the import rules of the app, of the
 // file, folder or zip at path. It returns the request id and what the copy left
-// out. Version of req is set here. A path in the data directory, or of a folder
-// that holds it, is refused.
+// out. Version of req is set here. A path CheckSource refuses is refused.
 func Submit(ctx context.Context, dataDir string, req Request, path string) (id string, notes []string, err error) {
 	req.Version = formatVersion
 	if err := req.check(); err != nil {
@@ -211,8 +210,8 @@ func Submit(ctx context.Context, dataDir string, req Request, path string) (id s
 	if err != nil {
 		return "", nil, err
 	}
-	if within(path, dataDir) || within(dataDir, path) {
-		return "", nil, fmt.Errorf("%s is or holds the data of Artifacts and cannot be imported", path)
+	if err := CheckSource(dataDir, path); err != nil {
+		return "", nil, err
 	}
 	if id, err = newID(time.Now()); err != nil {
 		return "", nil, err
@@ -259,6 +258,17 @@ func Submit(ctx context.Context, dataDir string, req Request, path string) (id s
 		return "", nil, err
 	}
 	return id, content.Notes, nil
+}
+
+// CheckSource refuses to import path when it is in the data directory or holds
+// it, which would copy the database into an artifact. The command and the app
+// ask it of what the user names; what the app applies from the inbox is in the
+// data directory and is not asked about.
+func CheckSource(dataDir, path string) error {
+	if within(path, dataDir) || within(dataDir, path) {
+		return fmt.Errorf("%s is or holds the data of Artifacts and cannot be imported", path)
+	}
+	return nil
 }
 
 // within reports that path is dir or below it. Symlinks are resolved and files

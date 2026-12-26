@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"path/filepath"
 	"slices"
 	"sync/atomic"
 
 	"github.com/egoist/mygo"
 
 	"devtools/artifacts/internal/agent"
+	"devtools/artifacts/internal/inbox"
 	"devtools/artifacts/internal/library"
 	"devtools/artifacts/internal/nav"
 	"devtools/artifacts/internal/search"
@@ -423,15 +425,34 @@ func (a *Artifacts) PickFiles(ctx context.Context, mode string) ([]string, error
 	return append([]string{}, paths...), nil
 }
 
+// granted returns paths, cleaned, when they may be imported: ones PickFiles
+// returned or ones dropped on a window of the app, else "bad path", and neither
+// in the data of the app nor around it.
+func (a *Artifacts) granted(d *Deps, paths []string) ([]string, error) {
+	paths, err := a.grants.Check(paths)
+	if err != nil {
+		return nil, err
+	}
+	// The data directory of a library is the parent of its items.
+	data := filepath.Dir(d.Library.ItemsDir())
+	for _, path := range paths {
+		if err := inbox.CheckSource(data, path); err != nil {
+			return nil, err
+		}
+	}
+	return paths, nil
+}
+
 // Inspect says what artifact the file, folder or zip at the one path would make.
 // The path must be one PickFiles returned or one dropped on a window of the app,
-// else "bad path".
+// else "bad path", and neither in the data of the app nor around it.
 func (a *Artifacts) Inspect(ctx context.Context, paths []string) (artifacts.ArtifactInspection, error) {
 	var none artifacts.ArtifactInspection
-	if _, err := a.deps.Get(); err != nil {
+	d, err := a.deps.Get()
+	if err != nil {
 		return none, err
 	}
-	paths, err := a.grants.Check(paths)
+	paths, err = a.granted(d, paths)
 	if err != nil {
 		return none, err
 	}
@@ -454,7 +475,7 @@ func (a *Artifacts) Create(ctx context.Context, req artifacts.ArtifactCreate, fo
 	if err != nil {
 		return none, err
 	}
-	paths, err := a.grants.Check(req.Paths)
+	paths, err := a.granted(d, req.Paths)
 	if err != nil {
 		return none, err
 	}
