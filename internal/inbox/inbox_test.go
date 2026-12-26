@@ -225,7 +225,6 @@ func TestApplyRefused(t *testing.T) {
 		"unknown field":   json(`{"version":1,"op":"add","author":"user"}`),
 		"trailing":        json(good + `{}`),
 		"not JSON":        json(`nope`),
-		"version":         json(`{"version":2,"op":"add"}`),
 		"oversize":        json(`{"version":1,"op":"add","note":"` + strings.Repeat(" ", maxRequestBytes) + `"}`),
 		"linked request":  link(source, "request.json"),
 		"linked payload":  link(filepath.Dir(source), "payload"),
@@ -253,10 +252,9 @@ func TestApplyRefused(t *testing.T) {
 			if _, err := os.Lstat(e.ready(id)); !os.IsNotExist(err) {
 				t.Errorf("request still there: %v", err)
 			}
-			// What the app refused for its content, and what a later build of
-			// the command wrote, is set aside and not destroyed.
+			// What the app refused for its content is set aside and not destroyed.
 			_, err := os.Lstat(filepath.Join(e.dir, "inbox", id+".refused"))
-			if kept := err == nil; kept != (name == "nothing to show" || name == "version") {
+			if kept := err == nil; kept != (name == "nothing to show") {
 				t.Errorf("set aside: %v (%q)", kept, result.Error)
 			}
 			if _, err := os.Stat(source); err != nil {
@@ -338,6 +336,34 @@ func TestApplyKeptForLater(t *testing.T) {
 	if err := os.Chmod(staging, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	if result := e.scan(t); result.Status != StatusApplied {
+		t.Fatalf("result %+v", result)
+	}
+}
+
+// A request of a later format is left as it is, for a later app: no result, and
+// no error that would have it tried again by this one.
+func TestLaterFormatWaits(t *testing.T) {
+	e := newEnv(t)
+	id := e.submit(t, Request{Op: OpAdd}, write(t, filepath.Join(t.TempDir(), "a.html"), "x"))
+	request := filepath.Join(e.ready(id), "request.json")
+	write(t, request, `{"version":2,"op":"add","new":true}`)
+	for range 2 {
+		results, err := e.applier.Scan(context.Background())
+		if err != nil || len(results) != 0 {
+			t.Fatalf("results %+v, %v", results, err)
+		}
+	}
+	e.empty(t)
+	if _, err := os.Stat(filepath.Join(e.ready(id), "payload", "a.html")); err != nil {
+		t.Fatalf("the files are gone: %v", err)
+	}
+	if _, ok, err := TakeResult(e.dir, id); ok || err != nil {
+		t.Fatalf("a result was written: %v, %v", ok, err)
+	}
+	// As an app that understands it finds it at its start.
+	write(t, request, `{"version":1,"op":"add"}`)
+	e.applier = NewApplier(e.lib, e.dir)
 	if result := e.scan(t); result.Status != StatusApplied {
 		t.Fatalf("result %+v", result)
 	}

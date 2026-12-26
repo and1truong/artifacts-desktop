@@ -39,8 +39,8 @@ func (e invalidError) Unwrap() []error { return []error{errInvalid, e.error} }
 
 func invalid(message string) error { return invalidError{errors.New(message)} }
 
-// errUnsupported is that of a request in a format of another build of the
-// command, which a later app may well apply.
+// errUnsupported is that of a request in a format of a later build of the
+// command, which a later app may well apply. It waits in the inbox for one.
 var errUnsupported = errors.New("unsupported request")
 
 // permanent reports that a request can never be applied, so that nothing is
@@ -56,7 +56,7 @@ func permanent(err error) bool {
 // also come of a file that could not be read.
 func rejected(err error) bool {
 	var safe redact.Safe
-	if errors.As(err, &safe) || errors.Is(err, errUnsupported) {
+	if errors.As(err, &safe) {
 		return true
 	}
 	for _, target := range []error{
@@ -81,11 +81,13 @@ type Applier struct {
 	dataDir string
 	// mu keeps two scans from applying one request.
 	mu sync.Mutex
+	// waiting are the requests of a later format, each logged once.
+	waiting map[string]bool
 }
 
 // NewApplier returns the applier of the inbox of dataDir, an absolute path.
 func NewApplier(lib *library.Library, dataDir string) *Applier {
-	return &Applier{lib: lib, dataDir: dataDir}
+	return &Applier{lib: lib, dataDir: dataDir, waiting: map[string]bool{}}
 }
 
 // Scan applies every request that is ready, the oldest first, and returns what
@@ -93,7 +95,9 @@ func NewApplier(lib *library.Library, dataDir string) *Applier {
 // goroutines: the app calls it at startup and on every event of its watch,
 // which it must start first. A request that is refused is a result, not an
 // error; the error tells of requests that stay in the inbox, to be tried again
-// by a later Scan: whatever is not known to be the fault of the request.
+// by a later Scan: whatever is not known to be the fault of the request. A
+// request of a later format stays too, and is neither: this build can do nothing
+// with it, so trying again is of no use.
 func (a *Applier) Scan(ctx context.Context) ([]Result, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -115,6 +119,13 @@ func (a *Applier) Scan(ctx context.Context) ([]Result, error) {
 				return results, errors.Join(append(errs, err)...)
 			}
 			result, err := a.apply(ctx, dir, id)
+			if errors.Is(err, errUnsupported) {
+				if !a.waiting[id] {
+					a.waiting[id] = true
+					log.Printf("inbox: request %s waits for a later app: %s", id, redact.String(err.Error()))
+				}
+				continue
+			}
 			if err != nil {
 				errs = append(errs, fmt.Errorf("request %s: %w", id, err))
 				continue
@@ -135,7 +146,7 @@ func (a *Applier) Scan(ctx context.Context) ([]Result, error) {
 // records the id with the change, so that after a stop between these steps the
 // change is not made again. The request is removed only once applied, or when it
 // can never be; one refused for its content is set aside, and after any other
-// error it stays.
+// error, that of a later format too, it stays and no result is written.
 func (a *Applier) apply(ctx context.Context, dir, id string) (Result, error) {
 	request := filepath.Join(dir, id+readySuffix)
 	result := Result{Version: formatVersion, RequestID: id, Status: StatusApplied}
