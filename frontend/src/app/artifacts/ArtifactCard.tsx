@@ -1,9 +1,12 @@
-// One artifact of the list. The card is not a link: a click or Enter opens the
-// viewer, with Cmd or Ctrl in another window. For an artifact that opens in a
-// window of its own the viewer opens that window too, and it is the other one.
+// One artifact of the list. The card is not a link: a click, or Enter or Space
+// on its title, opens the viewer, with Cmd or Ctrl in another window. For an
+// artifact that opens in a window of its own the viewer opens that window too,
+// and it is the other one. The title is the button of the card, since the card
+// holds buttons of its own; the arrow keys go from one title to another.
 
 import { type KeyboardEvent, type MouseEvent, useRef } from "react";
 import { tagKey } from "../../../../../ccviewer/frontend/src/lib/fold.ts";
+import { cardStep, columnsOf } from "../../lib/cardNav.ts";
 import { artifactPath } from "../../lib/router.ts";
 import { type ArtifactLayout, cardDate, cardTags, entryPath, KIND_BADGES, offersWindow, opensInWindow } from "../../lib/view.ts";
 import { AppInfo, type Artifact, type Part } from "../../mygo.ts";
@@ -50,6 +53,22 @@ export function ArtifactCard({
     else AppInfo.openWindow(path).catch((error) => showToast(errorText(error)));
   };
 
+  const onTitleKey = (event: KeyboardEvent<HTMLButtonElement>) => {
+    // A click made of Enter with Cmd or Ctrl is not to be counted on.
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      open(event);
+      return;
+    }
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const cards = [...(card.current?.parentElement?.children ?? [])] as HTMLElement[];
+    const columns = columnsOf(cards.map((each) => each.offsetTop));
+    const to = cardStep(event.key, cards.indexOf(card.current!), cards.length, columns);
+    if (to === null) return;
+    event.preventDefault();
+    cards[to]?.querySelector<HTMLElement>(".art-open")?.focus();
+  };
+
   const items: MenuItems = [
     ["Open", () => open()],
     ...(offersWindow(artifact) ? ([["Open in new window", () => openArtifactWindow(artifact.id)]] satisfies MenuItems) : []),
@@ -67,22 +86,20 @@ export function ArtifactCard({
     <article
       ref={card}
       className="art-card"
-      tabIndex={0}
       aria-label={artifact.title}
       onClick={(event) => {
         // What is clickable inside the card does its own thing.
         if ((event.target as Element).closest("a, button, .menu-host")) return;
         open(event);
       }}
-      onKeyDown={(event) => {
-        if (event.target === event.currentTarget && event.key === "Enter") open(event);
-      }}
     >
       <Thumbnail artifact={artifact} />
       <div className="art-body">
         <div className="art-title">
           <span className="art-badge">{KIND_BADGES[artifact.kind] ?? artifact.kind}</span>
-          <strong>{artifact.title}</strong>
+          <button type="button" className="art-open" onClick={open} onKeyDown={onTitleKey}>
+            <strong>{artifact.title}</strong>
+          </button>
         </div>
         {snippet && snippet.length > 0 ? (
           <Snippet parts={snippet} />

@@ -546,6 +546,26 @@ a.button.button-primary {
   gap: 6px;
 }
 
+.art-open {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+/* The ring is that of the whole card, which the button opens. */
+.art-open:focus-visible {
+  outline: none;
+}
+
+.art-card:has(.art-open:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 .art-badge {
   flex: none;
   padding: 0 5px;
