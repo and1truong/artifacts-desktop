@@ -41,8 +41,12 @@ func (l *webLock) held() bool {
 // newWindow creates a window and locks its web view. Every window of the app is
 // made here (window_test.go), and loads nothing before this returns.
 func (ws *Windows) newWindow(opts mygo.WindowOptions) *mygo.Window {
-	w := mygo.NewWindow(opts)
-	err := lockWebView(w)
+	create := mygo.NewWindow
+	if ws.createWindow != nil {
+		create = ws.createWindow
+	}
+	w := create(opts)
+	err := ws.lockView(w)
 	// A window that is gone, as when the app quits, says nothing of the others.
 	if err != nil && w.IsDestroyed() {
 		return w

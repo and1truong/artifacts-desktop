@@ -1,11 +1,16 @@
 package main
 
 import (
+	"context"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +18,8 @@ import (
 	"github.com/egoist/mygo"
 
 	"devtools/artifacts/internal/app"
+	"devtools/artifacts/internal/library"
+	"devtools/core/tsxvendor/tsxvendortest"
 )
 
 // The app handles one custom scheme, artifact (docs/plan/04-security.md R1):
@@ -76,7 +83,7 @@ func TestSchemeRegistrationDetected(t *testing.T) {
 }
 
 func TestSchemeIsArtifact(t *testing.T) {
-	if err := registerArtifactScheme(&app.Holder{}, func() bool { return true }); err != nil {
+	if err := registerArtifactScheme(mygo.Protocol.Handle, &app.Holder{}, app.NewWindows(true)); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { mygo.Protocol.Unhandle("artifact") })
@@ -87,5 +94,40 @@ func TestSchemeIsArtifact(t *testing.T) {
 		if mygo.Protocol.IsHandled(other) {
 			t.Errorf("%s is handled", other)
 		}
+	}
+}
+
+// The registered scheme asks the windows whether they are locked: with none
+// yet, an artifact with the network off is not served.
+func TestSchemeAsksTheWindowsForTheLock(t *testing.T) {
+	ctx := context.Background()
+	lib, err := library.Open(ctx, filepath.Join(t.TempDir(), "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { lib.Close() })
+	d, err := app.NewDeps(ctx, lib, tsxvendortest.Bundle())
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(t.TempDir(), "page.html")
+	if err := os.WriteFile(source, []byte("<p>secret</p>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a, _, err := lib.Create(ctx, library.New{Paths: []string{source}, Title: "Demo", Author: library.AuthorCLI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	holder := &app.Holder{}
+	holder.Publish(d)
+	var handler http.Handler
+	capture := func(_ string, h http.Handler) error { handler = h; return nil }
+	if err := registerArtifactScheme(capture, holder, app.NewWindows(true)); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, app.ArtifactURL(runtime.GOOS, d.Key(), a.ID), nil))
+	if w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), "secret") {
+		t.Errorf("unlocked: %d %q", w.Code, w.Body)
 	}
 }

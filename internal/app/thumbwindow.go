@@ -91,14 +91,14 @@ func (ws *Windows) captureWindow(ctx context.Context, url string, tsx bool) ([]b
 	ws.holdCapture(w)
 	defer func() {
 		ws.capturing.Store(nil)
-		w.Destroy()
+		ws.destroyWindow(w)
 	}()
 	// The page runs unasked: not at all without the lock, and behind a proxy
 	// that leads nowhere.
 	if !ws.lock.held() {
 		return nil, errors.New("the web views are not locked down")
 	}
-	if err := proxyNowhere(w); err != nil {
+	if err := ws.blockView(w); err != nil {
 		return nil, err
 	}
 	page := w.Page()

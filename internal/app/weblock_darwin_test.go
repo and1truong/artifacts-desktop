@@ -115,3 +115,71 @@ func TestWebLockFailsWhereWebKitDiffers(t *testing.T) {
 		})
 	}
 }
+
+// fakeStore is what a fake WKWebsiteDataStore does.
+type fakeStore struct {
+	// without is the selector it lacks.
+	without string
+	// persistent is a store on disk, and stuck one whose setter does nothing.
+	persistent, stuck bool
+}
+
+// dataStore builds a fake data store and returns it, with what counts the
+// proxies it was given.
+func dataStore(t *testing.T, f fakeStore) (objc.ID, func() int) {
+	t.Helper()
+	if _, err := purego.Dlopen("/System/Library/Frameworks/Foundation.framework/Foundation", purego.RTLD_NOW|purego.RTLD_GLOBAL); err != nil {
+		t.Fatal(err)
+	}
+	var proxies objc.ID
+	var methods []objc.MethodDef
+	add := func(name string, fn any) {
+		if f.without != name {
+			methods = append(methods, objc.MethodDef{Cmd: selector(name), Fn: fn})
+		}
+	}
+	add("isPersistent", func(objc.ID, objc.SEL) bool { return f.persistent })
+	add("setProxyConfigurations:", func(_ objc.ID, _ objc.SEL, list objc.ID) {
+		if !f.stuck {
+			proxies = list.Send(selector("retain"))
+		}
+	})
+	add("proxyConfigurations", func(objc.ID, objc.SEL) objc.ID { return proxies })
+	store := objc.ID(fakeClass(t, methods)).Send(selector("new"))
+	return store, func() int { return len(elements(proxies)) }
+}
+
+func TestDeadProxyIsPutOnAStoreOfItsOwn(t *testing.T) {
+	store, proxies := dataStore(t, fakeStore{})
+	if err := setDeadProxy(store); err != nil {
+		t.Fatal(err)
+	}
+	if n := proxies(); n != 1 {
+		t.Errorf("%d proxies, want one", n)
+	}
+}
+
+func TestDeadProxyFailsWhereItCannotBeSet(t *testing.T) {
+	for _, c := range []struct {
+		name, want string
+		fake       fakeStore
+	}{
+		{"a store on disk", "no data store of its own", fakeStore{persistent: true}},
+		{"a store that does not say", "no data store of its own", fakeStore{without: "isPersistent"}},
+		{"an older system", "setProxyConfigurations:", fakeStore{without: "setProxyConfigurations:"}},
+		{"a setter that does nothing", "0 proxies", fakeStore{stuck: true}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			store, proxies := dataStore(t, c.fake)
+			if err := setDeadProxy(store); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("%v, want an error about %s", err, c.want)
+			}
+			if n := proxies(); n != 0 {
+				t.Errorf("%d proxies were set", n)
+			}
+		})
+	}
+	if err := setDeadProxy(0); err == nil {
+		t.Error("no store is accepted")
+	}
+}

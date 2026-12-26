@@ -37,8 +37,15 @@ type Windows struct {
 	// of the one under way (thumbwindow.go).
 	thumbs    *thumbnails
 	capturing atomic.Pointer[mygo.Window]
-	// lock is that of the web views of the windows (weblock.go).
-	lock webLock
+	// lock is that of the web views of the windows (weblock.go). lockView
+	// locks the web view of one, and blockView puts that of a capture behind
+	// the dead proxy.
+	lock                webLock
+	lockView, blockView func(*mygo.Window) error
+	// createWindow and destroyWindow stand in for MyGo in tests, which run
+	// no application; createWindow is nil for mygo.NewWindow.
+	createWindow  func(mygo.WindowOptions) *mygo.Window
+	destroyWindow func(*mygo.Window)
 	// all lists the windows there are, mygo.Windows in the app.
 	all func() []*mygo.Window
 
@@ -63,7 +70,8 @@ type Windows struct {
 // the app, which SetPath does not move, so a run with its own data directory
 // would otherwise read and write that of the user's app.
 func NewWindows(isolateStorage bool) *Windows {
-	w := &Windows{prompts: newPrompter(), grants: &appcore.PathGrants{}, inboxRetry: inboxRetry, all: mygo.Windows}
+	w := &Windows{prompts: newPrompter(), grants: &appcore.PathGrants{}, inboxRetry: inboxRetry, all: mygo.Windows,
+		lockView: lockWebView, blockView: proxyNowhere, destroyWindow: (*mygo.Window).Destroy}
 	// Broadcast leaves out the windows of artifacts, which are untrusted.
 	w.changed = func(c library.Change) {
 		if err := ArtifactsChanged.Broadcast(c); err != nil {
