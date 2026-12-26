@@ -18,10 +18,21 @@ import (
 )
 
 // fakeWatch ends a Next for each value of events: nil for a change, an error
-// for the end of the watch.
-type fakeWatch struct{ events chan error }
+// for the end of the watch. waits, when there, is told of each Next and whether
+// it has a deadline.
+type fakeWatch struct {
+	events chan error
+	waits  chan bool
+}
 
 func (w fakeWatch) Next(ctx context.Context) ([]mygo.FileEvent, error) {
+	if w.waits != nil {
+		_, timed := ctx.Deadline()
+		select {
+		case w.waits <- timed:
+		default:
+		}
+	}
 	select {
 	case err := <-w.events:
 		return nil, err
@@ -158,6 +169,48 @@ func TestServeInboxWithoutWatch(t *testing.T) {
 		if r := x.one(t, id); r.Status != inbox.StatusApplied {
 			t.Errorf("result = %+v", r)
 		}
+	}
+}
+
+// A request that failed for a reason that may pass is applied without any other
+// event of the inbox.
+func TestServeInboxRetries(t *testing.T) {
+	x := newInboxTest(t)
+	staging := filepath.Join(x.data, "staging")
+	if err := os.Chmod(staging, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(staging, 0o700) })
+	id := x.submit(t, inbox.Request{Op: inbox.OpAdd}, "# One\n")
+	watch := fakeWatch{events: make(chan error), waits: make(chan bool, 100)}
+	x.serve(t, func(context.Context, string) (InboxWatcher, error) { return watch, nil })
+	// The first scan has failed once the watch is waited on, for a time only.
+	if timed := receive(t, watch.waits); !timed {
+		t.Fatal("waits for an event only")
+	}
+	if err := os.Chmod(staging, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if r := x.one(t, id); r.Status != inbox.StatusApplied {
+		t.Errorf("result = %+v", r)
+	}
+	// With nothing left to try again, only an event ends the wait.
+	for receive(t, watch.waits) {
+	}
+}
+
+// A request this build can never apply is not tried again and again.
+func TestServeInboxLaterFormat(t *testing.T) {
+	x := newInboxTest(t)
+	id := x.submit(t, inbox.Request{Op: inbox.OpAdd}, "# One\n")
+	request := filepath.Join(x.data, "inbox", id+".ready", "request.json")
+	if err := os.WriteFile(request, []byte(`{"version":2}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	watch := fakeWatch{events: make(chan error), waits: make(chan bool, 100)}
+	x.serve(t, func(context.Context, string) (InboxWatcher, error) { return watch, nil })
+	if receive(t, watch.waits) {
+		t.Error("the inbox is scanned again without an event")
 	}
 }
 

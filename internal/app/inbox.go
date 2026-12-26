@@ -7,6 +7,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log"
 	"time"
 
@@ -22,7 +23,12 @@ var InboxApplied = mygo.NewEvent[[]inbox.Result]("InboxApplied")
 
 // inboxRetry is the pause before the inbox is watched again after its watch
 // failed or ended. A folder that cannot be watched is so read every inboxRetry.
-const inboxRetry = 2 * time.Second
+// It is also the first pause before requests left by a scan are tried again,
+// which doubles up to inboxRetryMax while they are left.
+const (
+	inboxRetry    = 2 * time.Second
+	inboxRetryMax = 5 * time.Minute
+)
 
 // InboxWatcher is the watch of the inbox, a *mygo.FileWatcher in the app.
 type InboxWatcher interface {
@@ -39,6 +45,22 @@ func WatchInbox(ctx context.Context, dir string) (InboxWatcher, error) {
 	return w, nil
 }
 
+// nextWithin waits for the next events, for no longer than limit when it is not
+// 0. That it passed is no error.
+func nextWithin(ctx context.Context, watcher InboxWatcher, limit time.Duration) error {
+	wait := ctx
+	if limit > 0 {
+		var cancel context.CancelFunc
+		wait, cancel = context.WithTimeout(ctx, limit)
+		defer cancel()
+	}
+	_, err := watcher.Next(wait)
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		return nil
+	}
+	return err
+}
+
 // ServeInbox applies the requests in the inbox of dataDir, those that wait and
 // those that arrive, until ctx is done. Nothing in the inbox stops it.
 func (ws *Windows) ServeInbox(ctx context.Context, applier *inbox.Applier, dataDir string,
@@ -51,7 +73,8 @@ func (ws *Windows) ServeInbox(ctx context.Context, applier *inbox.Applier, dataD
 			logged = msg
 		}
 	}
-	scan := func() {
+	// scan reports whether something is left that may work if tried again.
+	scan := func() bool {
 		// The results are good even with an error, which leaves the other
 		// requests for the next scan.
 		results, err := applier.Scan(ctx)
@@ -61,6 +84,7 @@ func (ws *Windows) ServeInbox(ctx context.Context, applier *inbox.Applier, dataD
 		if err != nil {
 			report(err)
 		}
+		return err != nil
 	}
 	for ctx.Err() == nil {
 		var watcher InboxWatcher
@@ -74,9 +98,16 @@ func (ws *Windows) ServeInbox(ctx context.Context, applier *inbox.Applier, dataD
 		} else {
 			// Watched first, then scanned: what arrives in between is an event.
 			// The watch ends when the folder goes away.
+			// What a scan leaves makes no event, so it is also tried again after
+			// a pause.
+			var pause time.Duration
 			for {
-				scan()
-				if _, err := watcher.Next(ctx); err != nil {
+				if scan() {
+					pause = min(max(2*pause, ws.inboxRetry), inboxRetryMax)
+				} else {
+					pause = 0
+				}
+				if err := nextWithin(ctx, watcher, pause); err != nil {
 					break
 				}
 			}
