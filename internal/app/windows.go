@@ -40,8 +40,11 @@ type Windows struct {
 	// all lists the windows there are, mygo.Windows in the app.
 	all func() []*mygo.Window
 
-	mu   sync.Mutex
-	open []*mygo.Window // oldest first; closed ones are dropped
+	mu      sync.Mutex
+	open    []*mygo.Window // oldest first; closed ones are dropped
+	started bool           // an app window has been opened
+	// openMain opens the main window again, in front.
+	openMain func()
 
 	// newPane creates the window of an artifact (artifactwindow.go).
 	newPane func(key artifactfs.OriginKey, id, title, file string) (artifactPane, error)
@@ -79,6 +82,10 @@ func NewWindows(isolateStorage bool) *Windows {
 		w.session = mygo.NewEphemeralSession()
 	}
 	w.newPane = w.newArtifactWindow
+	w.openMain = func() {
+		w.OpenMain()
+		mygo.App.Focus()
+	}
 	return w
 }
 
@@ -113,6 +120,7 @@ func (ws *Windows) Open(route string) error {
 
 	ws.mu.Lock()
 	ws.open = append(ws.open, w)
+	ws.started = true
 	ws.mu.Unlock()
 	return page.LoadURL(route)
 }
@@ -139,15 +147,18 @@ func (ws *Windows) OpenMain() {
 }
 
 // Focus brings the main window forward, for a second launch, or the oldest app
-// window left once it is closed. There is none while the app is still
-// starting.
+// window left once it is closed, and opens it again once they all are. There is
+// none while the app is still starting.
 func (ws *Windows) Focus() {
 	ws.mu.Lock()
-	all := slices.Clone(ws.open)
+	all, started := slices.Clone(ws.open), ws.started
 	ws.mu.Unlock()
 	// Not under the lock: these wait for the main thread.
 	all = slices.DeleteFunc(all, (*mygo.Window).IsDestroyed)
 	if len(all) == 0 {
+		if started {
+			ws.openMain()
+		}
 		return
 	}
 	w := all[0]
@@ -157,6 +168,19 @@ func (ws *Windows) Focus() {
 	w.Show()
 	w.Focus()
 	mygo.App.Focus()
+}
+
+// Reopen is for a click on the Dock icon, or a launch of the app while it runs
+// (macOS): it opens the main window again once every app window is closed,
+// since a window of an artifact keeps the app running with no other way back.
+// With app windows left, what the system does is enough.
+func (ws *Windows) Reopen() {
+	ws.mu.Lock()
+	none := ws.started && len(ws.open) == 0
+	ws.mu.Unlock()
+	if none {
+		ws.openMain()
+	}
 }
 
 // guardNavigation keeps the main frame on the app's pages.

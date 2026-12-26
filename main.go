@@ -54,6 +54,7 @@ func main() {
 	}
 
 	mygo.App.OnSecondInstance(func([]string, string) { windows.Focus() })
+	mygo.App.OnActivate(func(bool) { windows.Reopen() })
 	// Before the windows close, so that no capture opens one among them.
 	logDir := func() (string, error) { return mygo.App.Path(mygo.PathLogs) }
 	// MyGo quits on these two and does not say so; listened to once it does.
